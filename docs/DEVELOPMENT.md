@@ -106,6 +106,7 @@ Which lifecycle events an integration should report is documented in [AGENT_SUPP
 - `j`/`k` and Up/Down navigation wrap from either end of the list.
 - A changed query restarts the cursor at the first row (`change:first`) so filtering never keeps a stale cursor position.
 - The list reloads after an action without closing the picker.
+- The footer starts with the total tmux session count (including sessions without an agent) and the number of agent rows. It uses `1 session` and `1 agent` for singular values and refreshes when filter mode, escape, or a reload re-renders the footer.
 
 Keys:
 

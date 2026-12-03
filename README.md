@@ -122,6 +122,8 @@ Run `/reload` in pi, then press `prefix + a`.
 | `/` | Filter mode; `n` and `x` type normally there |
 | `q` / `Esc` | Close; `Esc` first clears the query and leaves filter mode |
 
+The footer shows the total number of tmux sessions and the number of agent rows. The session count includes sessions without an agent, and filter mode keeps both counts visible.
+
 ### Agent states
 
 | State | Meaning |

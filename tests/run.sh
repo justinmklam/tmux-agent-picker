@@ -102,6 +102,18 @@ picker_rows() {
     grep -E '^(blocked|done|idle|working|session)([[:space:]]|$)' || true
 }
 
+picker_agent_count() {
+  "$ROOT/bin/agent-pick" --list | awk -F '\t' '
+    {
+      state = $2
+      sub(/^[[:space:]]+/, "", state)
+      sub(/[[:space:]].*$/, "", state)
+      if (state == "blocked" || state == "working" || state == "done" || state == "idle") count++
+    }
+    END { print count + 0 }
+  '
+}
+
 picker_focused_row() {
   local pane=$1
   tmux_cmd capture-pane -e -p -t "$pane" 2>/dev/null |
@@ -623,8 +635,11 @@ tmux_cmd set-option -pt "${ORDER_PANES[2]}" @ap_since $((now - 20))
 PICKER=$(tmux_cmd new-window -d -t ap-test: -n ap-picker "exec \"$INSTALL_ROOT/bin/agent-pick\"")
 PICKER=$(tmux_cmd display-message -p -t ap-test:ap-picker '#{pane_id}')
 wait_for "$PICKER" 'x kill' || fail '(o) picker did not start'
+EXPECTED_SESSIONS=$(tmux_cmd list-sessions -F '#{session_id}' | wc -l | tr -d ' ')
+EXPECTED_AGENTS=$(picker_agent_count)
 SCREEN=$(tmux_cmd capture-pane -p -t "$PICKER")
 [[ $SCREEN == *'n  x kill'* ]] || fail '(o) shows the default footer'
+[[ $SCREEN == *"$EXPECTED_SESSIONS sessions, $EXPECTED_AGENTS agents  ·  Enter"* ]] || fail '(o) footer shows the session and agent counts'
 [[ $SCREEN != *'Tab '* ]] || fail '(o) footer does not advertise the removed Tab toggle'
 [[ $SCREEN =~ blocked[[:space:]]+pi && $SCREEN =~ done[[:space:]]+pi && $SCREEN =~ idle[[:space:]]+pi && $SCREEN =~ working[[:space:]]+pi ]] || {
   printf '%s\n' "$SCREEN" >&2
@@ -695,8 +710,11 @@ SCREEN=$(tmux_cmd capture-pane -p -t "$ORDER_PICKER")
 ok '(o-group-ui) Tab no longer toggles ordering'
 tmux_cmd send-keys -t "$ORDER_PICKER" /
 wait_for "$ORDER_PICKER" 'type to filter' || fail '(o-group-ui) filter opens'
+EXPECTED_SESSIONS=$(tmux_cmd list-sessions -F '#{session_id}' | wc -l | tr -d ' ')
+EXPECTED_AGENTS=$(picker_agent_count)
 SCREEN=$(tmux_cmd capture-pane -p -t "$ORDER_PICKER")
 [[ $SCREEN == *'type to filter'* && $SCREEN != *'Tab '* ]] || fail '(o-group-ui) filter footer has no Tab hint'
+[[ $SCREEN == *"$EXPECTED_SESSIONS sessions, $EXPECTED_AGENTS agents  ·  type to filter"* ]] || fail '(o-group-ui) filter footer keeps the session and agent counts'
 ok '(o-group-ui) filter footer has no Tab hint'
 tmux_cmd send-keys -t "$ORDER_PICKER" Escape
 wait_for_normal "$ORDER_PICKER" || fail '(o-group-ui) Esc leaves filter mode'
@@ -787,6 +805,9 @@ done
   printf '%s\n' "$SCREEN" >&2
   fail '(o2) reload drops the killed window row'
 }
+EXPECTED_SESSIONS=$(tmux_cmd list-sessions -F '#{session_id}' | wc -l | tr -d ' ')
+EXPECTED_AGENTS=$(picker_agent_count)
+[[ $SCREEN == *"$EXPECTED_SESSIONS sessions, $EXPECTED_AGENTS agents  ·  "* ]] || fail '(o2) reload updates the session and agent counts'
 ok '(o2) reload drops the killed window row'
 
 # (o3) x moves the current client to the next session before killing its last window.
@@ -901,6 +922,9 @@ run_state "$WRAP_B" set pi working
 run_state "$WRAP_C" set pi done
 WRAP_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-wrap: -n wrap-picker "exec \"$ROOT/bin/agent-pick\"")
 wait_for_normal "$WRAP_PICKER" || fail '(u2) wrap picker did not start'
+EXPECTED_AGENTS=$(picker_agent_count)
+WRAP_SCREEN=$(tmux_cmd capture-pane -p -t "$WRAP_PICKER")
+[[ $WRAP_SCREEN == *"1 session, $EXPECTED_AGENTS agents  ·  Enter"* && $WRAP_SCREEN != *'1 sessions'* ]] || fail '(u2) footer uses the singular session count'
 WRAP_FIRST=$(picker_rows "$WRAP_PICKER" | head -n 1)
 WRAP_LAST=$(picker_rows "$WRAP_PICKER" | tail -n 1)
 assert_eq "$WRAP_FIRST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) starts at the first row'
@@ -921,6 +945,15 @@ tmux_cmd send-keys -t "$WRAP_PICKER" Up
 sleep 0.3
 assert_eq "$WRAP_LAST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) Up wraps from the top'
 tmux_cmd send-keys -t "$WRAP_PICKER" q
+
+# The agent count uses the singular only for one agent row.
+run_state "$WRAP_B" clear
+run_state "$WRAP_C" clear
+WRAP_SINGLE_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-wrap: -n wrap-single-picker "exec \"$ROOT/bin/agent-pick\"")
+wait_for_normal "$WRAP_SINGLE_PICKER" || fail '(u2) singular picker did not start'
+WRAP_SINGLE_SCREEN=$(tmux_cmd capture-pane -p -t "$WRAP_SINGLE_PICKER")
+[[ $WRAP_SINGLE_SCREEN == *'1 session, 1 agent  ·  Enter'* && $WRAP_SINGLE_SCREEN != *'1 agents'* ]] || fail '(u2) footer uses the singular agent count'
+tmux_cmd send-keys -t "$WRAP_SINGLE_PICKER" q
 
 # ctrl-d and ctrl-u use fzf's half-page actions. The session list is longer than
 # the viewport, so the focused row should move within the visible page rather

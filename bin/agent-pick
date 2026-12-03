@@ -8,6 +8,48 @@ FILTER_FOOTER='type to filter  Enter  Esc back'
 EMPTY_FOOTER='no agents  Enter  n  /  j/k  q/Esc'
 BORDER_LABEL=' agents '
 
+session_count() {
+  local session_id count=0
+  while IFS= read -r session_id; do
+    [[ -n $session_id ]] || continue
+    ((count += 1))
+  done < <("$TMUX_BIN" list-sessions -F '#{session_id}' 2>/dev/null || true)
+  printf '%s' "$count"
+}
+
+footer_with_counts() {
+  local footer=$1 sessions=$2 agents=$3 session_label agent_label
+  if [[ $sessions == 1 ]]; then
+    session_label='1 session'
+  else
+    session_label="$sessions sessions"
+  fi
+  if [[ $agents == 1 ]]; then
+    agent_label='1 agent'
+  else
+    agent_label="$agents agents"
+  fi
+  printf '%s, %s  ·  %s' "$session_label" "$agent_label" "$footer"
+}
+
+agent_count() {
+  local pane session display state count=0
+  while IFS=$'\t' read -r pane session display; do
+    [[ -n $pane ]] || continue
+    display=${display#"${display%%[![:space:]]*}"}
+    state=${display%%[[:space:]]*}
+    case $state in
+      blocked|working|done|idle) ((count += 1)) ;;
+    esac
+  done <<< "${1:-}"
+  printf '%s' "$count"
+}
+
+footer_for_listing() {
+  local footer=$1 listing=$2
+  footer_with_counts "$footer" "$(session_count)" "$(agent_count "$listing")"
+}
+
 AP_DETECT_AGENTS=''
 AP_SESSION_COLORS=''
 AP_AGE_COLORS=''
@@ -729,6 +771,7 @@ escape_action() {
   fi
   agents=$(list_agents "$(current_pane_for_client "$client")" 1)
   has_agent_rows "$agents" || footer=$EMPTY_FOOTER
+  footer=$(footer_for_listing "$footer" "$agents")
   printf 'clear-query+hide-input+rebind(n,x,/,j,k)+change-footer(%s)' "$footer"
 }
 
@@ -744,6 +787,7 @@ reload_action() {
   done
   agents=$(list_agents "$(current_pane_for_client "$client")" 1)
   has_agent_rows "$agents" || footer=$EMPTY_FOOTER
+  footer=$(footer_for_listing "$footer" "$agents")
   root_q=$(printf '%q' "$ROOT")
   client_q=$(client_quote "$client")
   printf 'reload(%s/bin/agent-pick --rows --client %s)+change-footer(%s)' \
@@ -751,7 +795,10 @@ reload_action() {
 }
 
 filter_action() {
-  printf 'show-input+unbind(n,x,/,j,k)+change-footer(%s)' "$FILTER_FOOTER"
+  local agents
+  agents=$(list_agents '' 1)
+  printf 'show-input+unbind(n,x,/,j,k)+change-footer(%s)' \
+    "$(footer_for_listing "$FILTER_FOOTER" "$agents")"
 }
 
 interactive() {
@@ -765,6 +812,7 @@ interactive() {
   agents=$(list_agents "$current_pane" 1)
   footer=$NORMAL_FOOTER
   has_agent_rows "$agents" || footer=$EMPTY_FOOTER
+  footer=$(footer_for_listing "$footer" "$agents")
   theme=$AP_FZF_COLORS
   [[ -n $theme ]] && fzf_colors=(--color="$theme")
 
