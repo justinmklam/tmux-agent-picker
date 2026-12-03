@@ -855,6 +855,33 @@ tmux_cmd send-keys -t "$WRAP_PICKER" Up
 sleep 0.3
 assert_eq "$WRAP_LAST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) Up wraps from the top'
 tmux_cmd send-keys -t "$WRAP_PICKER" q
+
+# ctrl-d and ctrl-u use fzf's half-page actions. The session list is longer than
+# the viewport, so the focused row should move within the visible page rather
+# than jumping a full page or wrapping at an edge.
+for i in $(seq 1 18); do
+  SCROLL_PANE=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s "scroll-$i" -c "$TMP_ROOT" 'exec sleep 3600')
+  run_state "$SCROLL_PANE" set pi working
+done
+SCROLL_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-wrap: -n scroll-picker "exec \"$ROOT/bin/agent-pick\"")
+wait_for_normal "$SCROLL_PICKER" || fail '(u3) scroll picker did not start'
+SCROLL_BEFORE=$(picker_rows "$SCROLL_PICKER")
+SCROLL_FIRST=$(printf '%s\n' "$SCROLL_BEFORE" | head -n 1)
+SCROLL_VISIBLE=$(printf '%s\n' "$SCROLL_BEFORE" | wc -l | tr -d ' ')
+(( SCROLL_VISIBLE >= 5 )) || fail '(u3) test list does not fill the picker viewport'
+assert_eq "$SCROLL_FIRST" "$(picker_focused_row "$SCROLL_PICKER")" '(u3) starts at the first row'
+tmux_cmd send-keys -t "$SCROLL_PICKER" C-d
+sleep 0.3
+SCROLL_FOCUSED=$(picker_focused_row "$SCROLL_PICKER")
+[[ -n $SCROLL_FOCUSED && $SCROLL_FOCUSED != "$SCROLL_FIRST" ]] || fail '(u3) ctrl-d moves down the session list'
+SCROLL_INDEX=$(printf '%s\n' "$SCROLL_BEFORE" | grep -nFx -- "$SCROLL_FOCUSED" | cut -d: -f1)
+[[ $SCROLL_INDEX =~ ^[0-9]+$ ]] || fail '(u3) ctrl-d keeps the cursor within the visible page'
+SCROLL_EXPECTED=$((SCROLL_VISIBLE / 2 + 1))
+assert_eq "$SCROLL_EXPECTED" "$SCROLL_INDEX" '(u3) ctrl-d moves down by half a page'
+tmux_cmd send-keys -t "$SCROLL_PICKER" C-u
+sleep 0.3
+assert_eq "$SCROLL_FIRST" "$(picker_focused_row "$SCROLL_PICKER")" '(u3) ctrl-u moves up by half a page'
+tmux_cmd send-keys -t "$SCROLL_PICKER" q
 SERVER=$OLD_SERVER
 export TMUX=$OLD_TMUX
 

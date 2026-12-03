@@ -116,6 +116,7 @@ Run `/reload` in pi, then press `prefix + a`.
 | --- | --- |
 | `Enter` | Go to the selected agent or session |
 | `j` / `k` or Up/Down | Move down / up; navigation wraps at either end |
+| `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page |
 | `n` | Open the directory picker, then switch to or create that session |
 | `x` | Kill the window under the cursor; confirms with `y`/`Y` |
 | `/` | Filter mode; `n` and `x` type normally there |

@@ -113,6 +113,7 @@ Keys:
 | --- | --- |
 | `Enter` | Go to the selected agent or session. |
 | `j` / `k` or Up/Down | Move the cursor down / up; navigation wraps at either end. |
+| `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page using fzf's `half-page-down` and `half-page-up` actions. |
 | `n` | Open the directory picker and switch to or create that session. |
 | `x` | Kill the window under the cursor. The prompt reads `kill window <name>? [y/N]` and only `y` or `Y` kills it. Sibling windows and the owning session remain. If it is the current session's last window, the popup client moves to another session first; with no alternate session, the kill is refused. |
 | `/` | Enter filter mode; `n` and `x` type normally there. Typing restarts the cursor at the first row. |

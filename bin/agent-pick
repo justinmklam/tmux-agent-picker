@@ -754,6 +754,7 @@ interactive() {
     --bind "x:execute($root_q/bin/agent-pick --kill {1} --client $client_q)+transform($root_q/bin/agent-pick --reload-action --client $client_q)" \
     --bind "/:transform($root_q/bin/agent-pick --filter-action)" \
     --bind 'j:down,k:up' \
+    --bind 'ctrl-d:half-page-down,ctrl-u:half-page-up' \
     --bind 'change:first' \
     --bind 'q:abort' \
     --bind "esc:transform($root_q/bin/agent-pick --escape-action --client $client_q)" \
