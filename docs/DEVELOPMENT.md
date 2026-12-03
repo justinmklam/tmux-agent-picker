@@ -45,7 +45,13 @@ The binding and hooks expand `$TMUX_AGENT_PICKER_ROOT` when the entrypoint is so
 | `tmux-agent-picker.tmux` | TPM plugin entrypoint. |
 | `tmux/tmux-agent-picker.tmux.conf` | tmux binding and focus hooks. |
 | `theme/catppuccin-mocha.tmux.conf` | Active theme values consumed by tmux and both fzf pickers. |
-| `tests/run.sh` | End-to-end shell harness using a private tmux server and zoxide data directory. |
+| `tests/run.sh` | Test-group dispatcher: all groups by default, or named groups such as `bash tests/run.sh picker`. |
+| `tests/helpers.sh` | Shared test environment, assertions, polling helpers, and private tmux/zoxide cleanup. |
+| `tests/state-list.sh` | State, ordering, git-label, and colour tests. |
+| `tests/picker.sh` | Directory opener, modal picker, navigation, deletion, and preview tests. |
+| `tests/detection.sh` | Process-based agent detection tests. |
+| `tests/hooks.sh` | Dispatcher, agent hook, and shipped hook asset tests. |
+| `tests/installer.sh` | Installer, merge, status, and uninstall tests. |
 | `docs/` | Development docs, agent support docs, and the README screenshot. |
 
 Keep the implementation small and shell-first. Do not add a daemon, compiled component, or screen-scraping integration.
@@ -189,7 +195,8 @@ To add another theme, copy the file, change the five options, and update the `so
 ## Development commands
 
 ```sh
-make test    # end-to-end harness on a private tmux server and zoxide data dir
+make test    # all test groups on private tmux servers and zoxide data dirs
+make test TEST=picker  # one group: state-list, picker, detection, hooks, or installer
 make check   # bash -n parse check, plus shellcheck when it is installed
 make reload  # tmux source-file ~/.tmux.conf
 bin/agent-install --status  # report agent integrations without writing
@@ -197,9 +204,9 @@ bin/agent-install --link    # put tmux-agent-picker on PATH without installing h
 tmux-agent-picker status    # the same report, once the dispatcher is on PATH
 ```
 
-Run `make help` to list every target. `make test` never touches your real tmux server, sessions, or zoxide history.
+Run `make help` to list every target. The shared helper gives each test group a private `TMUX_TMPDIR` and `_ZO_DATA_DIR`; groups that need tmux start their own private server, so `make test` never touches your real tmux server, sessions, or zoxide history.
 
-For behaviour changes, add or update a focused test in `tests/run.sh` first. The harness must use a private tmux server, `TMUX_TMPDIR`, and `_ZO_DATA_DIR`; start private servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect setup.
+For behaviour changes, add or update a focused test in the relevant `tests/<group>.sh` file first. Run it directly with `bash tests/<group>.sh`, or through the dispatcher with `bash tests/run.sh <group>`. Start private tmux servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect test setup.
 
 The installer tests run against an isolated home and override `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `COPILOT_HOME`, so they never read or write your real agent config. Keep that isolation when adding cases: a test that omits one of these variables will fall back to your home directory.
 

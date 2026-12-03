@@ -22,7 +22,13 @@ Keep the implementation small and shell-first. Do not add a daemon, compiled com
 - `tmux-agent-picker.tmux` — TPM plugin entrypoint.
 - `tmux/tmux-agent-picker.tmux.conf` — tmux binding and focus hooks.
 - `theme/catppuccin-mocha.tmux.conf` — active theme values consumed by tmux and both fzf pickers.
-- `tests/run.sh` — end-to-end shell test harness using a private tmux server and zoxide data directory.
+- `tests/run.sh` — test-group dispatcher; run all groups or pass names such as `picker`.
+- `tests/helpers.sh` — shared assertions, polling, tmux setup, and cleanup.
+- `tests/state-list.sh` — state, ordering, git-label, and colour coverage.
+- `tests/picker.sh` — directory opener, modal picker, navigation, deletion, and preview coverage.
+- `tests/detection.sh` — process-based agent detection coverage.
+- `tests/hooks.sh` — dispatcher, agent hook, and shipped hook asset coverage.
+- `tests/installer.sh` — installer, merge, status, and uninstall coverage.
 - `README.md` — concise user-facing overview, install, usage, and uninstall.
 - `docs/DEVELOPMENT.md` — architecture, state model, theming, and development workflows.
 - `docs/AGENT_SUPPORT.md` — adding lifecycle reporting for other agents.
@@ -32,22 +38,25 @@ Keep the implementation small and shell-first. Do not add a daemon, compiled com
 ## Development workflow
 
 1. Inspect the relevant script, tmux configuration, and nearby tests before editing.
-2. For behavior changes, add or update a focused test in `tests/run.sh` before changing implementation code.
-3. Run the complete test suite:
+2. For behavior changes, add or update a focused test in the relevant `tests/<group>.sh` file before changing implementation code.
+3. Run the focused group while iterating, then the complete suite:
 
    ```sh
+   bash tests/run.sh picker
    bash tests/run.sh
    ```
+
+   `make test TEST=picker` is equivalent to the focused command. Valid groups are `state-list`, `picker`, `detection`, `hooks`, and `installer`.
 
 4. Run shell syntax checks:
 
    ```sh
    bash -n bin/* \
-     tests/run.sh \
+     tests/*.sh \
      tmux-agent-picker.tmux
    ```
 
-5. If `shellcheck` is installed, run it against `bin/*`, `tests/run.sh`, and `tmux-agent-picker.tmux`. Do not claim ShellCheck validation when it is unavailable.
+5. If `shellcheck` is installed, run it against `bin/*`, `tests/*.sh`, and `tmux-agent-picker.tmux`. Do not claim ShellCheck validation when it is unavailable.
 6. After tmux configuration changes, reload the active configuration and verify the binding and hooks:
 
    ```sh
@@ -58,7 +67,7 @@ Keep the implementation small and shell-first. Do not add a daemon, compiled com
    done
    ```
 
-The test harness must use a private tmux server, `TMUX_TMPDIR`, and `_ZO_DATA_DIR`. Do not let tests modify the user's tmux server or zoxide history. Start private tmux servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect test setup.
+Tests must use a private tmux server, `TMUX_TMPDIR`, and `_ZO_DATA_DIR`. The shared helper creates private temporary directories for every group, and groups that need tmux start their own server. Do not let tests modify the user's tmux server or zoxide history. Start private tmux servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect test setup.
 
 ## Implementation conventions
 

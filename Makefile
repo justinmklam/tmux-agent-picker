@@ -1,5 +1,5 @@
 SHELL := bash
-SCRIPTS := bin/agent-state bin/agent-hook bin/agent-install bin/agent-pick bin/agent-new bin/tmux-agent-picker agents/agy/hook tests/run.sh tmux-agent-picker.tmux
+SCRIPTS := bin/agent-state bin/agent-hook bin/agent-install bin/agent-pick bin/agent-new bin/tmux-agent-picker agents/agy/hook tests/*.sh tmux-agent-picker.tmux
 
 .PHONY: help test check syntax lint reload
 
@@ -8,8 +8,8 @@ help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
 		| awk -F':.*## ' '{ printf "  %-10s %s\n", $$1, $$2 }'
 
-test: ## Run the end-to-end harness on a private tmux server
-	bash tests/run.sh
+test: ## Run all test groups, or TEST="picker hooks" for selected groups
+	bash tests/run.sh $(TEST)
 
 check: syntax lint ## Parse-check scripts and run shellcheck when installed
 
