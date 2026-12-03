@@ -474,7 +474,7 @@ tmux_cmd set-option -pt "$COLOUR_CORE_SECOND" @ap_since $((now - 90))
 tmux_cmd set-option -pt "$COLOUR_CES" @ap_since $((now - 7200))
 tmux_cmd set-option -pt "$AGE_OLD_PANE" @ap_since $((now - 90000))
 tmux_cmd select-pane -t "$AGE_OLD_PANE" -T old-title
-tmux_cmd set-option -g @ap_age_colors '#010203 #040506 #070809 #0a0b0c'
+tmux_cmd set-option -g @ap_age_colors '#010203 #040506 #0f1011 #0a0b0c'
 AGE_LIST=$(TMUX_PANE= "$ROOT/bin/agent-pick" --list)
 [[ $AGE_LIST != *$'\033'* ]] || fail '(h4) raw listing has no duration colour escapes'
 ok '(h4) raw listing has no duration colour escapes'
@@ -488,14 +488,33 @@ AGE_SECOND_PATTERN=$'\033[38;2;1;2;3m'
 ok '(h4) colours second-scale durations'
 [[ $AGE_MINUTE_ROW == *$'\033[38;2;4;5;6m1m\033[0m'* ]] || fail '(h4) colours minute-scale durations'
 ok '(h4) colours minute-scale durations'
-[[ $AGE_HOUR_ROW == *$'\033[38;2;7;8;9m2h\033[0m'* ]] || fail '(h4) colours hour-scale durations'
+[[ $AGE_HOUR_ROW == *$'\033[38;2;12;12;13m2h\033[0m'* ]] || fail '(h4) softly scales hour-scale duration colour'
+[[ $AGE_HOUR_ROW != *$'\033[38;2;15;16;17m2h'* ]] || fail '(h4) does not leave the hour duration at full colour strength'
 ok '(h4) colours hour-scale durations'
-[[ $AGE_DAY_ROW == *$'\033[38;2;10;11;12m1d\033[0m'* ]] || fail '(h4) colours day-scale durations'
+[[ $AGE_DAY_ROW == *$'\033[38;2;6;6;7m1d\033[0m'* ]] || fail '(h4) scales day-scale duration colour for the stronger dim level'
+[[ $AGE_DAY_ROW != *$'\033[38;2;10;11;12m1d'* ]] || fail '(h4) does not leave the day duration at full colour strength'
 ok '(h4) colours day-scale durations'
-[[ $AGE_DAY_ROW == *$'\t\033[2m'* ]] || fail '(h4) dims the whole row after 24 hours'
-[[ $AGE_DAY_ROW == *$'\033[38;2;10;11;12m1d\033[0m\033[2m    old-title\033[0m'* ]] || fail '(h4) keeps the title dimmed after colour resets'
-[[ $AGE_HOUR_ROW != *$'\033[2m'* ]] || fail '(h4) leaves rows under 24 hours undimmed'
-ok '(h4) dims only rows older than 24 hours'
+AGE_DIM_HOUR=$'\033[38;5;248m'
+AGE_DIM_DAY=$'\033[2m\033[38;5;244m'
+AGE_DAY_COLOURED=$'\033[38;2;6;6;7m1d\033[0m'
+AGE_DAY_TITLE_DIM="${AGE_DAY_COLOURED}${AGE_DIM_DAY}    old-title"$'\033[0m'
+[[ $AGE_HOUR_ROW == *$'\t'"$AGE_DIM_HOUR"* ]] || fail '(h4) softly dims hour-scale rows'
+[[ $AGE_HOUR_ROW != *$'\033[2m'* ]] || fail '(h4) keeps hour-scale rows out of faint mode'
+[[ $AGE_HOUR_ROW != *"$AGE_DIM_DAY"* ]] || fail '(h4) keeps hour-scale rows at the first dim level'
+[[ $AGE_DAY_ROW == *$'\t'"$AGE_DIM_DAY"* ]] || fail '(h4) dims day-scale rows more strongly'
+[[ $AGE_DAY_ROW == *"$AGE_DAY_TITLE_DIM"* ]] || fail '(h4) keeps the title at the stronger dim level after colour resets'
+[[ $AGE_MINUTE_ROW != *$'\033[2m'* ]] || fail '(h4) leaves minute-scale rows undimmed'
+[[ $AGE_SECOND_ROW != *$'\033[2m'* ]] || fail '(h4) leaves second-scale rows undimmed'
+AGE_SESSION_ROW=$(printf '%s\n' "$AGE_ROWS" | awk -F '\t' '$2 == "up-standalone" { print; exit }')
+[[ -n $AGE_SESSION_ROW && $AGE_SESSION_ROW != *$'\033[2m'* ]] || fail '(h4) leaves session-only rows undimmed'
+tmux_cmd set-option -g @ap_session_colors '#141e28'
+SESSION_DIM_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
+SESSION_DIM_HOUR_ROW=$(printf '%s\n' "$SESSION_DIM_ROWS" | grep -aF "$COLOUR_CES" | head -n 1)
+SESSION_DIM_DAY_ROW=$(printf '%s\n' "$SESSION_DIM_ROWS" | grep -aF "$AGE_OLD_PANE" | head -n 1)
+[[ $SESSION_DIM_HOUR_ROW == *$'\033[38;2;16;24;32m'* ]] || fail '(h4) softly scales hour-row session colours'
+[[ $SESSION_DIM_DAY_ROW == *$'\033[38;2;12;18;24m'* ]] || fail '(h4) scales day-row session colours for the stronger dim level'
+tmux_cmd set-option -g @ap_session_colors ''
+ok '(h4) uses softly dimmed hour rows and strongly dimmed day rows'
 tmux_cmd set-option -g @ap_age_colors 'invalid #12345g'
 FALLBACK_AGE_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
 [[ $FALLBACK_AGE_ROWS != *$'\033[38;2;'* ]] || fail '(h4) ignores unusable duration palette values'

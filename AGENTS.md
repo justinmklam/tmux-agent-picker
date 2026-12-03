@@ -106,7 +106,7 @@ The active theme is `theme/catppuccin-mocha.tmux.conf`. It defines:
 - `@ap_popup_style` — tmux popup foreground and background style.
 - `@ap_popup_border_style` — tmux popup border style.
 
-Both picker scripts read `@ap_fzf_colors` from tmux. `bin/agent-pick` also reads `@ap_session_colors` and `@ap_age_colors`; the tmux binding reads the two popup style options. Agent rows older than 24 hours are dimmed in addition to their duration colour. Add or switch themes by changing the sourced theme file in `tmux/tmux-agent-picker.tmux.conf`; do not duplicate palette values in the scripts.
+Both picker scripts read `@ap_fzf_colors` from tmux. `bin/agent-pick` also reads `@ap_session_colors` and `@ap_age_colors`; the tmux binding reads the two popup style options. Agent rows use two age-based dim levels: hour-bucket rows use normal intensity with a muted grey base and 80%-strength session/duration colours, and day-bucket rows use faint with a darker grey base and 60%-strength colours. Add or switch themes by changing the sourced theme file in `tmux/tmux-agent-picker.tmux.conf`; do not duplicate palette values in the scripts.
 
 ### Configuration boundaries
 

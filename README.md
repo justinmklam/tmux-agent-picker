@@ -135,7 +135,7 @@ Rows put the pane currently active in the client that opened the picker first an
 
 Agents detected from their process appear as `idle` with an age of `-`: the process name proves the agent is running, but it cannot report what it is doing.
 
-The age column shows time since the agent changed state, not since you last used the session. Duration text is coloured by age bucket, and rows older than 24 hours are dimmed.
+The age column shows time since the agent changed state, not since you last used the session. Duration text is coloured by age bucket: hour-scale rows use a light dim, and day-scale rows use a stronger dim so stale agents recede.
 
 ## Uninstall
 
