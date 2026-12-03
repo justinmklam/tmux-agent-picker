@@ -233,10 +233,11 @@ location_for() {
 list_agents() {
   local current_pane=${1:-${TMUX_PANE:-}} metadata=${2:-0}
   local pane state since agent session session_id window pane_index command title pid path location
-  local tier age display current_rank window_active pane_active stale_marker
+  local tier age display current_rank window_active pane_active stale_marker session_activity
   local panes session_pane sessions_with_agents='' pending=''
   local session_count=0 i
-  local format=$'#{pane_id}\x1f#{@ap_state}\x1f#{@ap_since}\x1f#{@ap_agent}\x1f#{session_name}\x1f#{window_index}\x1f#{pane_index}\x1f#{pane_current_command}\x1f#{pane_title}\x1f#{session_id}\x1f#{pane_pid}\x1f#{window_active}\x1f#{pane_active}\x1f#{pane_current_path}'
+  local -a active_activity=()
+  local format=$'#{pane_id}\x1f#{@ap_state}\x1f#{@ap_since}\x1f#{@ap_agent}\x1f#{session_name}\x1f#{window_index}\x1f#{pane_index}\x1f#{pane_current_command}\x1f#{pane_title}\x1f#{session_id}\x1f#{pane_pid}\x1f#{window_active}\x1f#{pane_active}\x1f#{session_activity}\x1f#{pane_current_path}'
   {
     AGENT_NAMES=$(agent_names)
     NOW=$(date +%s)
@@ -247,11 +248,12 @@ list_agents() {
     DETECTED_PID=()
     SESSION_ACTIVE_KEYS=()
     SESSION_ACTIVE_VALS=()
-    while IFS=$'\x1f' read -r pane state since agent session window pane_index command title session_id pid window_active pane_active path; do
+    while IFS=$'\x1f' read -r pane state since agent session window pane_index command title session_id pid window_active pane_active session_activity path; do
       [[ -n $pane ]] || continue
       if [[ ${window_active:-} == 1 && ${pane_active:-} == 1 ]]; then
         SESSION_ACTIVE_KEYS[$session_count]=$session_id
         SESSION_ACTIVE_VALS[$session_count]=$pane
+        active_activity[$session_count]=$session_activity
         session_count=$((session_count + 1))
       fi
       [[ -n $state ]] && continue
@@ -270,17 +272,18 @@ list_agents() {
 
     resolve_detected_agents "$pending"
 
-    while IFS=$'\x1f' read -r pane state since agent session window pane_index command title session_id pid window_active pane_active path; do
+    # Raw rows: current rank, tier, state time, session activity, pane, session, display.
+    while IFS=$'\x1f' read -r pane state since agent session window pane_index command title session_id pid window_active pane_active session_activity path; do
       [[ -n $pane ]] || continue
       current_rank=1
       [[ -n $current_pane && $pane == "$current_pane" ]] && current_rank=0
-      # A pane without state may still be an agent: detected agents cannot
-      # report working, blocked, or done, so they enter the idle tier.
+      # Detected agents display as idle and use the same recency tier as
+      # finished agents and sessions without agents.
       if [[ -z $state ]]; then
         if [[ -n ${DETECTED_PID[$pid]:-} ]]; then
           location_for "$session" "$window" "$pane_index" "$path"
           display="idle"$'\t'"${DETECTED_PID[$pid]}"$'\t'"$location"$'\t'"-"$'\t'"$title"
-          printf '%s\t3\t0\t%s\t%s\t%s\t%s\n' "$current_rank" "$pane" "$pane" "$session" "$display"
+          printf '%s\t2\t0\t%s\t%s\t%s\t%s\n' "$current_rank" "$session_activity" "$pane" "$session" "$display"
           sessions_with_agents+=" $session_id"
           continue
         fi
@@ -291,8 +294,7 @@ list_agents() {
       case "$state" in
         blocked) tier=0 ;;
         working) tier=1 ;;
-        done) tier=2 ;;
-        idle) tier=3 ;;
+        done|idle) tier=2 ;;
         *) continue ;;
       esac
       age=$(age_for "$since")
@@ -305,7 +307,7 @@ list_agents() {
         esac
       fi
       display="$state"$'\t'"$agent"$'\t'"$location"$'\t'"$age"$'\t'"$title$stale_marker"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$current_rank" "$tier" "${since:-0}" "$pane" "$pane" "$session" "$display"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$current_rank" "$tier" "${since:-0}" "$session_activity" "$pane" "$session" "$display"
       sessions_with_agents+=" $session_id"
     done <<< "$panes"
 
@@ -314,44 +316,36 @@ list_agents() {
       case " $sessions_with_agents " in
         *" $session_id "*) continue ;;
       esac
-      # The snapshot already knows each session's active pane, so the fallback
-      # row needs no extra tmux lookup.
+      # Reuse the pane snapshot for both the fallback target and its activity.
       session_pane=''
       for ((i = 0; i < session_count; i++)); do
         [[ ${SESSION_ACTIVE_KEYS[$i]} == "$session_id" ]] || continue
         session_pane=${SESSION_ACTIVE_VALS[$i]}
+        session_activity=${active_activity[$i]}
         break
       done
       [[ -n $session_pane ]] || continue
       current_rank=1
       [[ -n $current_pane && $session_pane == "$current_pane" ]] && current_rank=0
-      printf '%s\t4\t0\t%s\t%s\t%s\tsession %s\n' "$current_rank" "$session_pane" "$session_pane" "$session_name" "$session_name"
+      printf '%s\t2\t0\t%s\t%s\t%s\tsession %s\n' "$current_rank" "$session_activity" "$session_pane" "$session_name" "$session_name"
     done < <($TMUX_BIN list-sessions -F $'#{session_id}\x1f#{session_name}' 2>/dev/null || true)
   } |
-    awk -v current_pane="$current_pane" -F '\t' '
+    awk -F '\t' '
       {
-        session = $6
-        if ($5 == current_pane) current_session = session
+        session = $6 ""
+        if ($1 == 0) current_session = session
         if (!(session in best_tier) || $2 < best_tier[session]) best_tier[session] = $2
-        if (!(session in latest) || $3 > latest[session]) latest[session] = $3
+        activity[session] = ($4 ~ /^[0-9]+$/ ? $4 : "0")
         rows[NR] = $0
         row_session[NR] = session
       }
       END {
-        current_family = current_session
-        sub(/-[0-9]+$/, "", current_family)
         for (i = 1; i <= NR; i++) {
           session = row_session[i]
-          session_family = session
-          sub(/-[0-9]+$/, "", session_family)
-          if (session == current_session) group_rank = 0
-          else if (session_family == current_family) group_rank = 1
-          else group_rank = 2
-          group_tier = best_tier[session]
-          group_latest = latest[session]
+          group_rank = (session == current_session ? 0 : 1)
           split(rows[i], fields, "\t")
           printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
-            group_rank, group_tier, group_latest, session, fields[1], fields[3], rows[i]
+            group_rank, best_tier[session], activity[session], session, fields[1], fields[3], rows[i]
         }
       }' |
     LC_ALL=C sort -t $'\t' -k1,1n -k2,2n -k3,3nr -k4,4 -k5,5n -k6,6nr -k7,7 |

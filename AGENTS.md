@@ -86,7 +86,7 @@ The test harness must use a private tmux server, `TMUX_TMPDIR`, and `_ZO_DATA_DI
 
 ### Picker behavior
 
-- Picker order puts the current pane first; every other row follows the normal state-tier (`blocked`, `working`, `done`, `idle`) and newest `@ap_since` ordering.
+- Picker order puts the current pane first and keeps session groups contiguous. Other groups rank by priority (`blocked`, `working`, then all other sessions), descending tmux `session_activity`, then session name. Within a group, remaining panes rank by newest `@ap_since`.
 - `j`/`k` and Up/Down navigation cycle from either end of the list.
 - Bare shell foreground commands (`zsh`, `bash`, `fish`, and `sh`) are hidden as stale panes.
 - Every client switch must target the client passed to the popup with `switch-client -c`.

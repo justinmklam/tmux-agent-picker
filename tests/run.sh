@@ -338,6 +338,50 @@ if command -v script >/dev/null 2>&1; then
   CLIENT_LIST=$(TMUX_PANE= "$ROOT/bin/agent-pick" --list --client "$CLIENT_NAME")
   assert_eq "${ORDER_PANES[4]}" "$(printf '%s\n' "$CLIENT_LIST" | head -n 1 | cut -f1)" \
     '(g4) client lookup puts the active pane first'
+
+  # (g5) only blocked and working groups take priority over last activity.
+  RANK_CURRENT=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank 'exec sleep 3600')
+  RANK_CHILD=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t rank: -n child 'exec sleep 3600')
+  RANK_SUFFIX=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank-2 'exec sleep 3600')
+  RANK_DONE=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank-done 'exec sleep 3600')
+  RANK_BLOCKED=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank-blocked 'exec sleep 3600')
+  RANK_WORKING=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank-working 'exec sleep 3600')
+  RANK_SHELL=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s rank-shell 'exec sleep 3600')
+  for pane in "$RANK_CURRENT" "$RANK_CHILD" "$RANK_SUFFIX"; do
+    run_state "$pane" set pi idle
+  done
+  run_state "$RANK_DONE" set pi done
+  run_state "$RANK_BLOCKED" set pi blocked
+  run_state "$RANK_WORKING" set pi working
+  tmux_cmd set-option -pt "$RANK_CURRENT" @ap_since $((now - 90))
+  tmux_cmd set-option -pt "$RANK_DONE" @ap_since $((now - 90))
+  tmux_cmd set-option -pt "$RANK_SUFFIX" @ap_since $((now - 10))
+  rank_order() {
+    TMUX_PANE= "$ROOT/bin/agent-pick" "$1" --client "$CLIENT_NAME" | cut -f1 |
+      grep -Fx -e "$RANK_CURRENT" -e "$RANK_CHILD" -e "$RANK_BLOCKED" \
+        -e "$RANK_WORKING" -e "$RANK_DONE" -e "$RANK_SUFFIX" -e "$RANK_SHELL" | paste -sd, -
+  }
+  rank_visit() {
+    local session
+    # Activity has whole-second precision. Separate visits whose order matters.
+    sleep 1.1
+    for session in "$@"; do
+      tmux_cmd switch-client -c "$CLIENT_NAME" -t "=$session" || fail "(g5) visits $session"
+    done
+  }
+  rank_visit rank-2
+  rank_visit rank-shell rank-working rank
+  RANK_EXPECTED="$RANK_CURRENT,$RANK_CHILD,$RANK_BLOCKED,$RANK_WORKING,$RANK_SHELL,$RANK_SUFFIX,$RANK_DONE"
+  assert_eq "$RANK_EXPECTED" "$(rank_order --list)" '(g5) newer plain and idle sessions outrank older done sessions'
+  assert_eq "$RANK_EXPECTED" "$(rank_order --rows)" '(g5) reload rows use the same group order'
+  rank_visit rank-done rank
+  RANK_EXPECTED="$RANK_CURRENT,$RANK_CHILD,$RANK_BLOCKED,$RANK_WORKING,$RANK_DONE,$RANK_SHELL,$RANK_SUFFIX"
+  assert_eq "$RANK_EXPECTED" "$(rank_order --rows)" '(g5) revisiting a done session does not displace priority groups'
+  tmux_cmd switch-client -c "$CLIENT_NAME" -t ap-test
+  for session in rank rank-2 rank-done rank-blocked rank-working rank-shell; do
+    tmux_cmd kill-session -t "=$session"
+  done
+
   tmux_cmd detach-client -t "$CLIENT_NAME" >/dev/null 2>&1 || true
   kill "$CLIENT_SCRIPT_PID" >/dev/null 2>&1 || true
   CLIENT_SCRIPT_PID=''
@@ -650,7 +694,6 @@ CURSOR_TARGET_PANE=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s cursor-target
 CURSOR_TARGET_SIBLING=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t cursor-target: -n sibling-window 'exec sleep 3600')
 run_state "$CURSOR_TARGET_PANE" set pi blocked
 run_state "$CURSOR_TARGET_SIBLING" set pi idle
-tmux_cmd set-option -pt "$CURSOR_TARGET_PANE" @ap_since "$(( $(date +%s) + 1 ))"
 env -u TMUX script -q /dev/null tmux -L "$SERVER" attach-session -t doomed >/dev/null 2>&1 &
 CLIENT_SCRIPT_PID=$!
 DOOMED_CLIENT=''
@@ -660,12 +703,16 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ -n $DOOMED_CLIENT ]] || fail '(o2) doomed client did not attach'
+# The cursor target must lead the other non-current blocked groups by activity.
+sleep 1.1
+tmux_cmd switch-client -c "$DOOMED_CLIENT" -t cursor-target || fail '(o2) visits the cursor target'
+tmux_cmd switch-client -c "$DOOMED_CLIENT" -t doomed || fail '(o2) returns to the current group'
 KILLER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-killer "exec \"$INSTALL_ROOT/bin/agent-pick\" --client \"$DOOMED_CLIENT\"")
 wait_for "$KILLER" 'x kill' || fail '(o2) killer picker did not start'
 FIRST_ROW=$(tmux_cmd capture-pane -p -t "$KILLER" | grep -E 'blocked[[:space:]]+pi|session[[:space:]]' | head -n 1)
 [[ $FIRST_ROW == *doomed* ]] || {
   printf '%s\n' "$FIRST_ROW" >&2
-  fail '(o2) newest blocked row sorts first'
+  fail '(o2) current pane sorts first'
 }
 tmux_cmd send-keys -t "$KILLER" j
 sleep 0.2

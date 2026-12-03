@@ -4,7 +4,7 @@ Yet another agent management tool for tmux, written in bash.
 
 ![tmux agent picker popup listing agents by state, with a pane preview](docs/screencap.png)
 
-Press `prefix + a` for a list with the current client pane first, followed by contiguous session groups. Session groups rank by their highest-priority state and newest activity, then agents are ordered newest-first within each group. The first row in a group is unindented; additional rows use tree connectors. `Enter` jumps to the pane. `n` opens a zoxide-backed directory picker to switch to or create a session without leaving the popup.
+Press `prefix + a` for a list with the current client pane first, followed by contiguous session groups. Blocked and working groups come next. Other groups sort by when you last used the session. The first row in a group is unindented; additional rows use tree connectors. `Enter` jumps to the pane. `n` opens a zoxide-backed directory picker to switch to or create a session without leaving the popup.
 
 - **See what needs attention** — state, agent, `session:branch` (or `session:window.pane` outside a git checkout), and age in one line per agent.
 - **Jump straight to the work** — selecting a row switches your client to that pane and window.
@@ -131,11 +131,11 @@ Run `/reload` in pi, then press `prefix + a`.
 | `done` | Finished a turn and needs your attention |
 | `idle` | Not running, or a finished agent you already looked at |
 
-Rows put the pane currently active in the client that opened the picker first and keep rows from the same tmux session together. Session groups rank by the best state tier present (`blocked`, `working`, `done`, `idle`) and newest state change. Within each group, the current pane remains first when present, followed by newest `@ap_since`. The first row is the unindented group root and later rows use `├─` or `└─` tree connectors; these are visual only and every row remains selectable. Session-only rows participate in session grouping. Looking at a pane turns its `done` state into `idle` automatically, so finished agents keep their place in the list.
+Rows put the pane currently active in the client that opened the picker first and keep rows from the same tmux session together. Groups with a `blocked` agent come next, then groups with a `working` agent. The most recently active tmux session comes first within each tier. All other groups share one tier, so a recently used `idle` session can outrank an older `done` session. Within each group, the current pane stays first when present, followed by panes in order of most recent state change (`@ap_since`). The first row is unindented and later rows use `├─` or `└─` tree connectors. Every row remains selectable. Looking at a `done` pane turns it `idle` automatically.
 
 Agents detected from their process appear as `idle` with an age of `-`: the process name proves the agent is running, but it cannot report what it is doing.
 
-Duration text is coloured by age bucket, and rows older than 24 hours are dimmed so stale agents recede.
+The age column shows time since the agent changed state, not since you last used the session. Duration text is coloured by age bucket, and rows older than 24 hours are dimmed.
 
 ## Uninstall
 

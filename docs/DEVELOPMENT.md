@@ -67,7 +67,7 @@ The four states tell you:
 - **`done`** — the agent finished a turn and needs your attention.
 - **`idle`** — the agent is not running, or you have already looked at a finished agent.
 
-Agent ordering puts the pane currently active in the client that opened the picker first, and keeps rows from the same tmux session contiguous. Session groups rank by the best state tier present (`blocked`, `working`, `done`, `idle`) and newest state change, then members are ordered newest-first. Within a group, the current pane remains first when present. The first row in each group is an unindented root; later rows use `├─` or `└─` tree connectors, which are presentation-only. Session-only rows are included in the grouping and selecting one switches to that session's active pane.
+Agent ordering puts the pane currently active in the client that opened the picker first, and keeps rows from the same tmux session contiguous. Other groups rank in three tiers: groups with a blocked agent, groups with a working agent, and all other sessions. Within each tier, sort by descending tmux `#{session_activity}`, then by session name. Within each group, the current pane remains first when present, followed by newest agent state change (`@ap_since`). The first row in each group is an unindented root; later rows use `├─` or `└─` tree connectors, which are presentation-only. Session-only rows are included in the grouping and selecting one switches to that session's active pane.
 
 Each agent row's location column reads `session:branch` when the pane's `#{pane_current_path}` is inside a git checkout, and `session:window.pane` otherwise. `git_branch_for` in `bin/agent-pick` walks up to the nearest `.git` and reads `HEAD` directly, so listing spawns no `git` processes. It follows the `gitdir:` pointer used by linked worktrees and submodules, shows the short SHA on a detached HEAD, and the whole location column is capped at 40 characters (override with `AP_LOCATION_MAX`) and the session name within it at 24 (`AP_SESSION_MAX`). Longer values are cut to fit plus `...`; filtering still matches the full session name.
 
@@ -85,7 +85,7 @@ bin/agent-state clear [pane]          # unset all three options
 
 The command always exits 0, prints nothing, and does nothing when the state is repeated. Repeated `set` calls do not refresh `@ap_since`. It is safe to call on every lifecycle event and cannot break the agent.
 
-`set` only accepts `working`, `blocked`, `done`, and `idle`; anything else, including an invalid agent name, is ignored. `seen` changes only `done` to `idle` and preserves `@ap_since`, so a finished agent keeps its original position among idle agents.
+`set` only accepts `working`, `blocked`, `done`, and `idle`; anything else, including an invalid agent name, is ignored. `seen` changes only `done` to `idle` and preserves `@ap_since`, so acknowledging a finished agent doesn't reset its age or position within its group.
 
 The tmux focus hooks call `bin/agent-state seen` on `pane-focus-in`, `after-select-pane`, `after-select-window`, and `client-session-changed`. They use hook index `77` so re-sourcing replaces the hooks instead of stacking duplicates. A process must report `done` itself; do not report `idle` immediately after `done`, or the pane will never show the attention state.
 
@@ -102,7 +102,7 @@ Which lifecycle events an integration should report is documented in [AGENT_SUPP
 - Every client switch targets the client passed to the popup with `switch-client -c`.
 - User paths stay out of fzf action text; the picker uses fzf placeholders and its quoting for `{q}` and `{}`.
 - Picker transitions use `exec fzf` and process substitution so no waiting shells are left behind.
-- Agent order puts the current client pane first, keeps session groups contiguous ranked by state tier, and orders newest `@ap_since` members first within each group.
+- Agent order puts the current client pane first and keeps session groups contiguous. Blocked and working groups take priority. Finished, idle, and session-only groups share one activity-sorted tier.
 - `j`/`k` and Up/Down navigation wrap from either end of the list.
 - A changed query restarts the cursor at the first row (`change:first`) so filtering never keeps a stale cursor position.
 - The list reloads after an action without closing the picker.
