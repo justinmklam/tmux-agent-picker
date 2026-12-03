@@ -102,10 +102,11 @@ The active theme is `theme/catppuccin-mocha.tmux.conf`. It defines:
 
 - `@ap_fzf_colors` — fzf `--color` syntax.
 - `@ap_session_colors` — ordered `#RRGGBB` session-name palette read by `bin/agent-pick`.
+- `@ap_age_colors` — four ordered `#RRGGBB` duration colours for seconds, minutes, hours, and days read by `bin/agent-pick`.
 - `@ap_popup_style` — tmux popup foreground and background style.
 - `@ap_popup_border_style` — tmux popup border style.
 
-Both picker scripts read `@ap_fzf_colors` from tmux. `bin/agent-pick` also reads `@ap_session_colors`; the tmux binding reads the two popup style options. Add or switch themes by changing the sourced theme file in `tmux/tmux-agent-picker.tmux.conf`; do not duplicate palette values in the scripts.
+Both picker scripts read `@ap_fzf_colors` from tmux. `bin/agent-pick` also reads `@ap_session_colors` and `@ap_age_colors`; the tmux binding reads the two popup style options. Agent rows older than 24 hours are dimmed in addition to their duration colour. Add or switch themes by changing the sourced theme file in `tmux/tmux-agent-picker.tmux.conf`; do not duplicate palette values in the scripts.
 
 ### Configuration boundaries
 

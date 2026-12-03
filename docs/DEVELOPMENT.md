@@ -164,14 +164,17 @@ For agents whose process name never appears, see the wrapper-script fallback in 
 
 ## Theming
 
-The active theme is `theme/catppuccin-mocha.tmux.conf`; substitute your install path. It defines four tmux options:
+The active theme is `theme/catppuccin-mocha.tmux.conf`; substitute your install path. It defines five tmux options:
 
 - `@ap_fzf_colors` — fzf `--color` syntax, read by both pickers.
 - `@ap_session_colors` — an ordered, space-separated `#RRGGBB` palette for session-name truecolour accents in the agent picker.
+- `@ap_age_colors` — four ordered `#RRGGBB` values for durations displayed in seconds, minutes, hours, and days, from newest to oldest.
 - `@ap_popup_style` — tmux popup foreground and background style, read by the binding.
 - `@ap_popup_border_style` — tmux popup border style, read by the binding.
 
 The agent picker assigns session-name colours per render from the ordered `@ap_session_colors` palette. All rows belonging to one session use the same colour during that render, while distinct visible sessions receive evenly spread palette entries. Colours can change when the visible session set changes, and uniqueness is guaranteed only up to the palette length. Invalid palette tokens are ignored; if the option is missing or no valid tokens remain, session names are uncoloured. Custom themes should provide a compatible space-separated `#RRGGBB` list.
+
+Duration colours come from `@ap_age_colors` in displayed-unit order: seconds, minutes, hours, then days. This gives each age bucket a consistent colour independent of the exact value within the bucket. Invalid tokens are ignored, and a missing or empty palette leaves durations uncoloured. Agent rows whose `@ap_since` is more than 24 hours old are also rendered faint; the dim styling is reapplied after embedded colour resets so the whole row stays dimmed. Session-only rows and detected agents with age `-` are not dimmed.
 
 Edit those options in the theme file, then reload tmux:
 
@@ -179,7 +182,7 @@ Edit those options in the theme file, then reload tmux:
 tmux source-file ~/.tmux.conf
 ```
 
-To add another theme, copy the file, change the four options, and update the `source-file` line in `tmux/tmux-agent-picker.tmux.conf`. Do not duplicate palette values in the scripts.
+To add another theme, copy the file, change the five options, and update the `source-file` line in `tmux/tmux-agent-picker.tmux.conf`. Do not duplicate palette values in the scripts.
 
 ## Development commands
 
@@ -280,7 +283,7 @@ tmux source-file ~/.tmux.conf
 rm ~/.pi/agent/extensions/agent-state.ts
 ```
 
-Run `/reload` in pi after removing the symlink. Restarting the tmux server instead also removes the binding and hooks. The `@ap_*` theme options remain set, and `focus-events` remains enabled, until the tmux server restarts. If this installation exclusively enabled them, unset the theme options with `tmux set -gu @ap_fzf_colors`, `tmux set -gu @ap_session_colors`, `tmux set -gu @ap_popup_style`, and `tmux set -gu @ap_popup_border_style`; leave `focus-events` unchanged if other configuration uses it.
+Run `/reload` in pi after removing the symlink. Restarting the tmux server instead also removes the binding and hooks. The `@ap_*` theme options remain set, and `focus-events` remains enabled, until the tmux server restarts. If this installation exclusively enabled them, unset the theme options with `tmux set -gu @ap_fzf_colors`, `tmux set -gu @ap_session_colors`, `tmux set -gu @ap_age_colors`, `tmux set -gu @ap_popup_style`, and `tmux set -gu @ap_popup_border_style`; leave `focus-events` unchanged if other configuration uses it.
 
 After reloading, press `prefix + alt + u` to ask TPM to clean the removed plugin, or delete its directory under `$TMUX_PLUGIN_MANAGER_PATH` manually.
 
@@ -288,4 +291,5 @@ After reloading, press `prefix + alt + u` to ask TPM to clean the removed plugin
 
 - **Popup opens but the list is empty** — check that an agent is holding its pane (a pane whose foreground command is a bare shell is hidden) and that state options are set: `tmux display-message -p -t "$TMUX_PANE" '#{@ap_agent} #{@ap_state}'`.
 - **`prefix + a` does nothing** — source `~/.tmux.conf` again; the binding is a `run-shell` command that expands `$TMUX_AGENT_PICKER_ROOT` at source time.
+- **`tmux-agent-picker.tmux' returned 126`** — the tmux server could not execute the plugin entrypoint. On macOS this can happen when a checkout is under `~/Documents` and the tmux server lacks permission to read it. For a direct checkout, replace a `run-shell .../tmux-agent-picker/tmux-agent-picker.tmux` line with the `set-environment` and `source-file` form from [Direct checkout installation](#direct-checkout-installation); tmux can load the configuration through `source-file` without executing the checkout. Granting the terminal and tmux file access and restarting the tmux server is the alternative.
 - **No pi state updates** — confirm the extension is linked in `~/.pi/agent/extensions/` and run `/reload` in pi.

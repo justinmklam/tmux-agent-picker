@@ -14,9 +14,9 @@ export PATH="$ROOT/bin:$PATH"
 
 cleanup() {
   [[ -n $CLIENT_SCRIPT_PID ]] && kill "$CLIENT_SCRIPT_PID" >/dev/null 2>&1 || true
-  tmux -L "$SERVER" kill-server >/dev/null 2>&1 || true
+  tmux -L ap-test kill-server >/dev/null 2>&1 || true
   tmux -L "$WRAP_SERVER" kill-server >/dev/null 2>&1 || true
-  tmux -L "$COLOUR_SERVER" kill-server >/dev/null 2>&1 || true
+  tmux -L ap-colour kill-server >/dev/null 2>&1 || true
   rm -rf "$TMP_ROOT" "$TMUX_TMPDIR" "$_ZO_DATA_DIR"
 }
 trap cleanup EXIT
@@ -420,6 +420,46 @@ tmux_cmd set-option -g @ap_session_colors ''
 EMPTY_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
 [[ $EMPTY_ROWS == *'up-core-entity-service'* && $EMPTY_ROWS != *$'\033[38;2;'* ]] || fail '(h3) keeps rows when session palette is empty'
 ok '(h3) keeps rows when session palette is empty'
+
+# (h4) duration colours follow the displayed age bucket without changing --list.
+AGE_OLD_PANE=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t up-core-entity-service: -n old 'exec sleep 3600')
+run_state "$AGE_OLD_PANE" set pi idle
+now=$(date +%s)
+tmux_cmd set-option -pt "$COLOUR_CORE" @ap_since $((now - 10))
+tmux_cmd set-option -pt "$COLOUR_CORE_SECOND" @ap_since $((now - 90))
+tmux_cmd set-option -pt "$COLOUR_CES" @ap_since $((now - 7200))
+tmux_cmd set-option -pt "$AGE_OLD_PANE" @ap_since $((now - 90000))
+tmux_cmd select-pane -t "$AGE_OLD_PANE" -T old-title
+tmux_cmd set-option -g @ap_age_colors '#010203 #040506 #070809 #0a0b0c'
+AGE_LIST=$(TMUX_PANE= "$ROOT/bin/agent-pick" --list)
+[[ $AGE_LIST != *$'\033'* ]] || fail '(h4) raw listing has no duration colour escapes'
+ok '(h4) raw listing has no duration colour escapes'
+AGE_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
+AGE_SECOND_ROW=$(printf '%s\n' "$AGE_ROWS" | grep -aF "$COLOUR_CORE" | head -n 1)
+AGE_MINUTE_ROW=$(printf '%s\n' "$AGE_ROWS" | grep -aF "$COLOUR_CORE_SECOND" | head -n 1)
+AGE_HOUR_ROW=$(printf '%s\n' "$AGE_ROWS" | grep -aF "$COLOUR_CES" | head -n 1)
+AGE_DAY_ROW=$(printf '%s\n' "$AGE_ROWS" | grep -aF "$AGE_OLD_PANE" | head -n 1)
+AGE_SECOND_PATTERN=$'\033[38;2;1;2;3m'
+[[ $AGE_SECOND_ROW == *"$AGE_SECOND_PATTERN"[0-9]*s$'\033[0m'* ]] || fail '(h4) colours second-scale durations'
+ok '(h4) colours second-scale durations'
+[[ $AGE_MINUTE_ROW == *$'\033[38;2;4;5;6m1m\033[0m'* ]] || fail '(h4) colours minute-scale durations'
+ok '(h4) colours minute-scale durations'
+[[ $AGE_HOUR_ROW == *$'\033[38;2;7;8;9m2h\033[0m'* ]] || fail '(h4) colours hour-scale durations'
+ok '(h4) colours hour-scale durations'
+[[ $AGE_DAY_ROW == *$'\033[38;2;10;11;12m1d\033[0m'* ]] || fail '(h4) colours day-scale durations'
+ok '(h4) colours day-scale durations'
+[[ $AGE_DAY_ROW == *$'\t\033[2m'* ]] || fail '(h4) dims the whole row after 24 hours'
+[[ $AGE_DAY_ROW == *$'\033[38;2;10;11;12m1d\033[0m\033[2m    old-title\033[0m'* ]] || fail '(h4) keeps the title dimmed after colour resets'
+[[ $AGE_HOUR_ROW != *$'\033[2m'* ]] || fail '(h4) leaves rows under 24 hours undimmed'
+ok '(h4) dims only rows older than 24 hours'
+tmux_cmd set-option -g @ap_age_colors 'invalid #12345g'
+FALLBACK_AGE_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
+[[ $FALLBACK_AGE_ROWS != *$'\033[38;2;'* ]] || fail '(h4) ignores unusable duration palette values'
+ok '(h4) ignores unusable duration palette values'
+tmux_cmd set-option -gu @ap_age_colors
+MISSING_AGE_ROWS=$(TMUX_PANE= "$ROOT/bin/agent-pick" --rows)
+[[ $MISSING_AGE_ROWS != *$'\033[38;2;'* ]] || fail '(h4) leaves durations uncoloured when palette is unset'
+ok '(h4) leaves durations uncoloured when palette is unset'
 tmux -L "$COLOUR_SERVER" kill-server >/dev/null 2>&1 || true
 SERVER=$OLD_SERVER
 export TMUX=$OLD_TMUX
@@ -491,6 +531,8 @@ ok '(q) binding uses configured picker root'
 ok '(q) loads theme from configured picker root'
 [[ -n $(tmux_cmd show-options -gv @ap_session_colors) ]] || fail '(q) loads session palette from configured picker root'
 ok '(q) loads session palette from configured picker root'
+[[ -n $(tmux_cmd show-options -gv @ap_age_colors) ]] || fail '(q) loads age palette from configured picker root'
+ok '(q) loads age palette from configured picker root'
 tmux_cmd source-file "$ROOT/tmux/tmux-agent-picker.tmux.conf"
 for hook in pane-focus-in after-select-pane after-select-window client-session-changed; do
   count=$(tmux_cmd show-hooks -g "$hook" 2>/dev/null | grep -c 'bin/agent-state' || true)

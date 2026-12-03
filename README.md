@@ -134,6 +134,8 @@ Rows put the pane currently active in the client that opened the picker first an
 
 Agents detected from their process appear as `idle` with an age of `-`: the process name proves the agent is running, but it cannot report what it is doing.
 
+Duration text is coloured by age bucket, and rows older than 24 hours are dimmed so stale agents recede.
+
 ## Uninstall
 
 If you installed any agent integration with `tmux-agent-picker install`, remove those entries first:

@@ -10,6 +10,7 @@ BORDER_LABEL=' agents '
 
 AP_DETECT_AGENTS=''
 AP_SESSION_COLORS=''
+AP_AGE_COLORS=''
 AP_FZF_COLORS=''
 AP_THEME_LOADED=0
 
@@ -26,6 +27,7 @@ load_theme_options() {
     case $line in
       '@ap_detect_agents '*) name=@ap_detect_agents ;;
       '@ap_session_colors '*) name=@ap_session_colors ;;
+      '@ap_age_colors '*) name=@ap_age_colors ;;
       '@ap_fzf_colors '*) name=@ap_fzf_colors ;;
       *) continue ;;
     esac
@@ -42,6 +44,7 @@ load_theme_options() {
     case $name in
       @ap_detect_agents) AP_DETECT_AGENTS=$value ;;
       @ap_session_colors) AP_SESSION_COLORS=$value ;;
+      @ap_age_colors) AP_AGE_COLORS=$value ;;
       @ap_fzf_colors) AP_FZF_COLORS=$value ;;
     esac
   done <<< "$dump"
@@ -58,6 +61,10 @@ SESSION_ACTIVE_KEYS=()
 SESSION_ACTIVE_VALS=()
 SESSION_COLOURS=()
 NOW=0
+AGE_COLOURS=()
+AGE_MARKERS=($'\001' $'\002' $'\003' $'\004')
+AGE_MARKER_END=$'\005'
+STALE_MARKER=$'\006'
 
 age_for() {
   local since=$1 age
@@ -226,7 +233,7 @@ location_for() {
 list_agents() {
   local current_pane=${1:-${TMUX_PANE:-}} metadata=${2:-0}
   local pane state since agent session session_id window pane_index command title pid path location
-  local tier age display current_rank window_active pane_active
+  local tier age display current_rank window_active pane_active stale_marker
   local panes session_pane sessions_with_agents='' pending=''
   local session_count=0 i
   local format=$'#{pane_id}\x1f#{@ap_state}\x1f#{@ap_since}\x1f#{@ap_agent}\x1f#{session_name}\x1f#{window_index}\x1f#{pane_index}\x1f#{pane_current_command}\x1f#{pane_title}\x1f#{session_id}\x1f#{pane_pid}\x1f#{window_active}\x1f#{pane_active}\x1f#{pane_current_path}'
@@ -290,7 +297,14 @@ list_agents() {
       esac
       age=$(age_for "$since")
       location_for "$session" "$window" "$pane_index" "$path"
-      display="$state"$'\t'"$agent"$'\t'"$location"$'\t'"$age"$'\t'"$title"
+      stale_marker=''
+      if (( metadata )); then
+        case $since in
+          '' | *[!0-9]*) ;;
+          *) (( NOW - since > 86400 )) && stale_marker=$'\006' ;;
+        esac
+      fi
+      display="$state"$'\t'"$agent"$'\t'"$location"$'\t'"$age"$'\t'"$title$stale_marker"
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$current_rank" "$tier" "${since:-0}" "$pane" "$pane" "$session" "$display"
       sessions_with_agents+=" $session_id"
     done <<< "$panes"
@@ -381,7 +395,16 @@ list_agents() {
             if (metadata) {
               shown = length(session_shown[i]) < length(location[i]) ? length(session_shown[i]) : length(location[i])
               marked_location = sprintf("%c%s%c%s", 30, substr(location[i], 1, shown), 31, substr(location[i], shown + 1))
-              printf "%s\t%s\t   %-3s  %-*s%s%s%*s  %-4s  %s\n", pane[i], session_name[i], state[i], max_agent, agent[i], tree, marked_location, padding, "", age[i], title[i]
+              age_value = age[i]
+              if (age_value ~ /^[0-9]+[smhd]$/) {
+                age_bucket = index("smhd", substr(age_value, length(age_value)))
+                age_padding = 4 - length(age_value)
+                if (age_padding < 0) age_padding = 0
+                age_field = sprintf("%c%s%c%-*s", age_bucket, age_value, 5, age_padding, "")
+              } else {
+                age_field = sprintf("%-4s", age_value)
+              }
+              printf "%s\t%s\t   %-3s  %-*s%s%s%*s  %s  %s\n", pane[i], session_name[i], state[i], max_agent, agent[i], tree, marked_location, padding, "", age_field, title[i]
             } else {
               printf "%s\t%-3s  %-*s%s%s%*s  %-4s  %s\n", pane[i], state[i], max_agent, agent[i], tree, location[i], padding, "", age[i], title[i]
             }
@@ -408,8 +431,22 @@ has_agent_rows() {
   return 1
 }
 
+hex_colour() {
+  local token=$1 red green blue
+  case "$token" in
+    \#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+      red=$((16#${token:1:2}))
+      green=$((16#${token:3:2}))
+      blue=$((16#${token:5:2}))
+      printf -v HEX_COLOUR '\033[38;2;%d;%d;%dm' "$red" "$green" "$blue"
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 load_session_colours() {
-  local configured token red green blue colour
+  local configured token
   local -a tokens
   SESSION_COLOURS=()
   load_theme_options
@@ -417,24 +454,36 @@ load_session_colours() {
   IFS=$' \t\n' read -ra tokens <<< "$configured"
   (( ${#tokens[@]} > 0 )) || return 0
   for token in "${tokens[@]}"; do
-    case "$token" in
-      \#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
-        red=$((16#${token:1:2}))
-        green=$((16#${token:3:2}))
-        blue=$((16#${token:5:2}))
-        printf -v colour '\033[38;2;%d;%d;%dm' "$red" "$green" "$blue"
-        SESSION_COLOURS+=("$colour")
-        ;;
-    esac
+    if hex_colour "$token"; then
+      SESSION_COLOURS+=("$HEX_COLOUR")
+    fi
+  done
+}
+
+# Age colours are ordered by the duration unit shown in the picker: seconds,
+# minutes, hours, then days. Missing or malformed palettes leave ages plain.
+load_age_colours() {
+  local configured token
+  local -a tokens
+  AGE_COLOURS=()
+  load_theme_options
+  configured=$AP_AGE_COLORS
+  IFS=$' \t\n' read -ra tokens <<< "$configured"
+  (( ${#tokens[@]} > 0 )) || return 0
+  for token in "${tokens[@]}"; do
+    if hex_colour "$token"; then
+      AGE_COLOURS+=("$HEX_COLOUR")
+    fi
   done
 }
 
 colour_agents() {
   local pane session display state colour rest session_colour prefix state_padded
-  local session_list palette_index
+  local session_list palette_index age_colour age_marker age_text row stale
   local marker_start=$'\036' marker_end=$'\037' reset=$'\033[0m'
+  local dim=$'\033[2m' dim_reset=$'\033[0m\033[2m'
   local -a row_panes row_sessions row_displays sessions palette_indices
-  local row_count=0 session_count=0 palette_count=0 i j
+  local row_count=0 session_count=0 palette_count=0 i j age_index
 
   while IFS=$'\t' read -r pane session display; do
     [[ -n $pane ]] || continue
@@ -445,6 +494,7 @@ colour_agents() {
   done
 
   load_session_colours
+  load_age_colours
   palette_count=${#SESSION_COLOURS[@]}
   if (( row_count > 0 && palette_count > 0 )); then
     session_list=$(printf '%s\n' "${row_sessions[@]}" | LC_ALL=C sort -u)
@@ -482,6 +532,25 @@ colour_agents() {
       display=${display//$marker_start/}
       display=${display//$marker_end/}
     fi
+    for ((age_index = 0; age_index < 4; age_index++)); do
+      age_marker=${AGE_MARKERS[$age_index]}
+      [[ $display == *"$age_marker"* ]] || continue
+      age_text=${display#*"$age_marker"}
+      age_text=${age_text%%"$AGE_MARKER_END"*}
+      if [[ -n ${AGE_COLOURS[$age_index]:-} ]]; then
+        age_colour=${AGE_COLOURS[$age_index]}
+        display=${display//"$age_marker$age_text$AGE_MARKER_END"/"$age_colour$age_text$reset"}
+      else
+        display=${display//$age_marker/}
+        display=${display//$AGE_MARKER_END/}
+      fi
+      break
+    done
+    stale=0
+    if [[ $display == *"$STALE_MARKER"* ]]; then
+      stale=1
+      display=${display//$STALE_MARKER/}
+    fi
     prefix=''
     state_padded=0
     case $display in
@@ -497,7 +566,11 @@ colour_agents() {
       *) colour='' ;;
     esac
     if (( state_padded )); then
-      printf '%s\t%s\t%s%b%-7s\033[0m  %s\t%s\n' "$pane" "$session" "$prefix" "$colour" "$state" "$rest"
+      printf -v row '%s%b%-7s\033[0m  %s' "$prefix" "$colour" "$state" "$rest"
+      if (( stale )); then
+        row="${dim}${row//$reset/$dim_reset}${reset}"
+      fi
+      printf '%s\t%s\t%s\t%s\n' "$pane" "$session" "$row" ''
     else
       printf '%s\t%s\t%s%s\033[0m\t%s\n' "$pane" "$session" "$prefix" "$state" "$rest"
     fi
