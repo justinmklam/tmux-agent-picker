@@ -97,6 +97,37 @@ has_background_task() {  # pane
     }'
 }
 
+# Opt-in (`@ap_rename_windows on`): name the pane's window so tmux does not show
+# the agent's process name. Claude Code writes its conversation title to the
+# pane title as "<glyph> <title>"; that title wins once it exists. Otherwise a
+# starting session gets "<dir>:<branch>" (just "<dir>" outside git).
+rename_window() {  # pane agent verb
+  local pane=$1 agent=$2 verb=$3 title name dir head=''
+  [[ $("$TMUX_BIN" show-option -gqv @ap_rename_windows 2>/dev/null || true) == on ]] || return 0
+  name=''
+  if [[ $agent == claude ]]; then
+    title=$("$TMUX_BIN" display-message -p -t "$pane" '#{pane_title}' 2>/dev/null || true)
+    # The glyph is one short non-ASCII symbol, so plain-text titles are ignored.
+    if [[ $title =~ ^[^\ -~[:space:]]{1,4}[[:space:]]+(.+)$ ]]; then
+      name=${BASH_REMATCH[1]//[[:cntrl:]]/ }
+      # Cut by bytes, then drop a multibyte character the cut split.
+      name=$(printf '%s' "${name:0:30}" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true)
+      name=${name%"${name##*[![:space:]]}"}
+      [[ $name != 'Claude Code' ]] || name=''
+    fi
+  fi
+  if [[ -z $name && $verb == session ]]; then
+    dir=$("$TMUX_BIN" display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)
+    [[ -n $dir ]] || return 0
+    name=${dir##*/}
+    [[ -n $name ]] || name=$dir
+    head=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null || true)
+    [[ -z $head ]] || name="$name:$head"
+  fi
+  [[ -n $name ]] || return 0
+  "$TMUX_BIN" rename-window -t "$pane" -- "$name" >/dev/null 2>&1 || true
+}
+
 state=''
 case "$verb" in
   session) state=idle ;;
@@ -128,4 +159,15 @@ case "$verb" in
 esac
 
 TMUX_PANE="$pane" "$state_bin" set "$agent" "$state" >/dev/null 2>&1 || true
+# Rename after the state write so a slow git cannot delay or reorder state.
+case "$verb" in
+  session|stop)
+    # Release the state lock first: the rename may run git and must not hold it.
+    if [[ -n ${lock:-} ]]; then
+      rmdir "$lock" 2>/dev/null || true
+      trap - EXIT
+    fi
+    rename_window "$pane" "$agent" "$verb"
+    ;;
+esac
 exit 0

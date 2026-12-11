@@ -95,6 +95,107 @@ assert_eq '' "$(find "$HOOK_RUNTIME/tmux-agent-picker" -maxdepth 1 -name 'lock-*
 run_state "$HOOK_PANE" clear
 tmux_cmd kill-pane -t "$HOOK_PANE" 2>/dev/null || true
 
+# (w3) the session hook can name the window after the pane's directory and branch.
+RENAME_DIR="$TMP_ROOT/rename-repo"
+mkdir -p "$RENAME_DIR"
+git -C "$RENAME_DIR" init -q -b feature-x
+tmux_cmd new-window -d -t ap-test: -n orig -c "$RENAME_DIR" 'exec sleep 3600'
+RENAME_PANE=$(tmux_cmd display-message -p -t ap-test:orig '#{pane_id}')
+RENAME_PLAIN="$TMP_ROOT/plain-dir"
+mkdir -p "$RENAME_PLAIN"
+tmux_cmd new-window -d -t ap-test: -n plain -c "$RENAME_PLAIN" 'exec sleep 3600'
+PLAIN_PANE=$(tmux_cmd display-message -p -t ap-test:plain '#{pane_id}')
+
+hook "$RENAME_PANE" claude session '{}' >/dev/null
+assert_eq orig "$(pane_option "$RENAME_PANE" '#{window_name}')" '(w3) window is not renamed by default'
+tmux_cmd set-option -g @ap_rename_windows on
+hook "$RENAME_PANE" claude prompt '{}' >/dev/null
+assert_eq orig "$(pane_option "$RENAME_PANE" '#{window_name}')" '(w3) only the session verb renames'
+hook "$RENAME_PANE" claude session '{"agent_id":"a1"}' >/dev/null
+assert_eq orig "$(pane_option "$RENAME_PANE" '#{window_name}')" '(w3) subagent session does not rename'
+out=$(hook "$RENAME_PANE" claude session '{}' 2>&1)
+assert_eq 0 "$?" '(w3) rename exits 0'
+assert_eq '' "$out" '(w3) rename prints nothing'
+assert_eq idle "$(pane_option "$RENAME_PANE" '#{@ap_state}')" '(w3) rename still records state'
+assert_eq rename-repo:feature-x "$(pane_option "$RENAME_PANE" '#{window_name}')" '(w3) git pane is named repo:branch'
+hook "$PLAIN_PANE" claude session '{}' >/dev/null
+assert_eq plain-dir "$(pane_option "$PLAIN_PANE" '#{window_name}')" '(w3) non-git pane is named after the directory'
+git -C "$RENAME_DIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$RENAME_DIR" checkout -q --detach
+hook "$RENAME_PANE" claude session '{}' >/dev/null
+assert_eq "rename-repo:$(git -C "$RENAME_DIR" rev-parse --short HEAD)" "$(pane_option "$RENAME_PANE" '#{window_name}')" \
+  '(w3) detached HEAD is named repo:sha'
+tmux_cmd rename-window -t "$PLAIN_PANE" keep
+tmux_cmd set-option -g @ap_rename_windows off
+hook "$PLAIN_PANE" claude session '{}' >/dev/null
+assert_eq keep "$(pane_option "$PLAIN_PANE" '#{window_name}')" '(w3) option off does not rename'
+tmux_cmd set-option -gu @ap_rename_windows
+for p in "$RENAME_PANE" "$PLAIN_PANE"; do
+  run_state "$p" clear
+  tmux_cmd kill-pane -t "$p" 2>/dev/null || true
+done
+
+# (w4) with renaming on, a Claude pane title (the conversation title) names the window.
+TITLE_PANE=$(new_pane titled)
+tmux_cmd set-option -g @ap_rename_windows on
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Fix login bug'
+hook "$TITLE_PANE" claude prompt '{}' >/dev/null
+assert_eq titled "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) prompt does not rename from the title'
+out=$(hook "$TITLE_PANE" claude stop '{}' 2>&1)
+assert_eq 0 "$?" '(w4) stop rename exits 0'
+assert_eq '' "$out" '(w4) stop rename prints nothing'
+assert_eq done "$(pane_option "$TITLE_PANE" '#{@ap_state}')" '(w4) stop rename still records state'
+assert_eq 'Fix login bug' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) stop names the window after the title'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Claude Code'
+tmux_cmd rename-window -t "$TITLE_PANE" kept
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq kept "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) stop ignores the placeholder title'
+tmux_cmd select-pane -t "$TITLE_PANE" -T 'Justin.Lam'
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq kept "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) stop ignores a title without the Claude marker'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ A very long conversation title that keeps going on'
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq 'A very long conversation title' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) long titles are truncated to 30 characters'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Session start title'
+hook "$TITLE_PANE" claude session '{}' >/dev/null
+assert_eq 'Session start title' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) session prefers the title over dir:branch'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Codex title'
+hook "$TITLE_PANE" codex stop '{}' >/dev/null
+assert_eq 'Session start title' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) only Claude titles are used'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ --fix-flag'
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq '--fix-flag' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) a leading-dash title is a name, not a flag'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '- zsh'
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq '--fix-flag' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) an ASCII-punctuation title is not a Claude title'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳    '
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq '--fix-flag' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) a blank title leaves the name alone'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Fix auth — handle 日本語 errors in the parser'
+LC_ALL=C hook "$TITLE_PANE" claude stop '{}' >/dev/null
+MB_NAME=$(pane_option "$TITLE_PANE" '#{window_name}')
+printf '%s' "$MB_NAME" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || fail '(w4) truncation keeps valid UTF-8 under the C locale'
+ok '(w4) truncation keeps valid UTF-8 under the C locale'
+[[ $MB_NAME == 'Fix auth — handle'* ]] || fail '(w4) multibyte title keeps its prefix'
+ok '(w4) multibyte title keeps its prefix'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Claude Code'
+tmux_cmd rename-window -t "$TITLE_PANE" before
+hook "$TITLE_PANE" claude session '{}' >/dev/null
+[[ $(pane_option "$TITLE_PANE" '#{window_name}') != before ]] || fail '(w4) session with the placeholder title falls back to dir:branch'
+ok '(w4) session with the placeholder title falls back to dir:branch'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Subagent title'
+hook "$TITLE_PANE" claude stop '{"agent_id":"a1"}' >/dev/null
+[[ $(pane_option "$TITLE_PANE" '#{window_name}') != 'Subagent title' ]] || fail '(w4) subagent stop does not rename'
+ok '(w4) subagent stop does not rename'
+tmux_cmd set-option -g @ap_rename_windows off
+tmux_cmd rename-window -t "$TITLE_PANE" 'Session start title'
+tmux_cmd select-pane -t "$TITLE_PANE" -T '✳ Ignored title'
+hook "$TITLE_PANE" claude stop '{}' >/dev/null
+assert_eq 'Session start title' "$(pane_option "$TITLE_PANE" '#{window_name}')" '(w4) option off ignores titles'
+tmux_cmd set-option -gu @ap_rename_windows
+run_state "$TITLE_PANE" clear
+tmux_cmd kill-pane -t "$TITLE_PANE" 2>/dev/null || true
+
 # (w2) the tmux-agent-picker dispatcher fronts the internal scripts.
 DISPATCH_PANE=$(new_pane dispatcher)
 out=$(printf '{}' | TMUX_PANE=$DISPATCH_PANE TMUX_AGENT_PICKER_BIN="$ROOT/bin/agent-state" \

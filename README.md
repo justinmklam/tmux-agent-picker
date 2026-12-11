@@ -39,6 +39,14 @@ set -g @ap_detect_agents 'off'                            # no detection
 
 A leading `+` adds names to the built-in list. A plain list replaces it, so any default name you leave out stops being detected.
 
+Agents launched from a versioned binary (Claude Code shows up as `2.1.346`) get a useless tmux window name. To name the window `<dir>:<branch>` (just `<dir>` outside git) when an agent session starts, opt in:
+
+```tmux
+set -g @ap_rename_windows 'on'
+```
+
+The rename runs from the `session` and `stop` hooks, so it needs the hook integration installed. For Claude Code, once the conversation has a title (the `✳ <title>` it writes to the pane title, or one you set with `/rename`), the window takes that title, trimmed to 30 characters, after every turn. Until then it keeps `<dir>:<branch>`. Renaming also turns off tmux's `automatic-rename` for that window, and a manual `tmux rename-window` is overwritten at the next turn.
+
 Only pi and the agents with shipped hook blocks report lifecycle state out of the box. Any other agent can report state by calling `tmux-agent-picker hook` on its lifecycle events — see [docs/AGENT_SUPPORT.md](docs/AGENT_SUPPORT.md).
 
 ## Agent integrations
