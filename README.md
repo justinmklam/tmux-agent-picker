@@ -8,7 +8,7 @@ Press `prefix + a` for a list with the current client pane first, followed by co
 
 - **See what needs attention** — state, agent, `session:branch` (or `session:window.pane` outside a git checkout), and age in one line per agent.
 - **Jump straight to the work** — selecting a row switches your client to that pane and window.
-- **Filter or clean up** — `/` filters, `x` kills the window under the cursor.
+- **Filter or clean up** — `/` filters, `x` kills the window under the cursor, and `X` purges day-old agent windows after one confirmation.
 - **Any agent** — pi reports state out of the box; other agents are detected from their process, and any agent can report state with a single command.
 
 ## Supported agents
@@ -119,10 +119,13 @@ Run `/reload` in pi, then press `prefix + a`.
 | `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page |
 | `n` | Open the directory picker, then switch to or create that session |
 | `x` | Kill the window under the cursor; confirms with `y`/`Y` |
-| `/` | Filter mode; `n` and `x` type normally there |
+| `X` | Kill all day-old agent windows; confirms once with `y`/`Y` |
+| `/` | Filter mode; `n`, `x`, and `X` type normally there |
 | `q` / `Esc` | Close; `Esc` first clears the query and leaves filter mode |
 
 The footer shows the total number of tmux sessions and the number of agent rows. The session count includes sessions without an agent, and filter mode keeps both counts visible.
+
+`X` uses the same day-age bucket as the age column. A window is eligible only when every visible agent row in it is day-old, so a fresh or still-active sibling pane protects the whole window. It skips the current client's session, windows in sessions attached to any client, and windows with a `blocked` or `working` agent. Session-only rows and detected agents with age `-` are not candidates. `X` asks once before killing; only `y` or `Y` proceeds, and the picker reloads afterward.
 
 ### Agent states
 

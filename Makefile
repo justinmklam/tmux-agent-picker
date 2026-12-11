@@ -8,7 +8,7 @@ help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
 		| awk -F':.*## ' '{ printf "  %-10s %s\n", $$1, $$2 }'
 
-test: ## Run all test groups, or TEST="picker hooks" for selected groups
+test: ## Run test groups in parallel, or TEST="picker hooks" for selected groups
 	bash tests/run.sh $(TEST)
 
 check: syntax lint ## Parse-check scripts and run shellcheck when installed

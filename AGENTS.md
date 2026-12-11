@@ -22,7 +22,7 @@ Keep the implementation small and shell-first. Do not add a daemon, compiled com
 - `tmux-agent-picker.tmux` — TPM plugin entrypoint.
 - `tmux/tmux-agent-picker.tmux.conf` — tmux binding and focus hooks.
 - `theme/catppuccin-mocha.tmux.conf` — active theme values consumed by tmux and both fzf pickers.
-- `tests/run.sh` — test-group dispatcher; run all groups or pass names such as `picker`.
+- `tests/run.sh` — test-group dispatcher; runs multiple groups in parallel, with `--serial` for sequential debugging.
 - `tests/helpers.sh` — shared assertions, polling, tmux setup, and cleanup.
 - `tests/state-list.sh` — state, ordering, git-label, and colour coverage.
 - `tests/picker.sh` — directory opener, modal picker, navigation, deletion, and preview coverage.
@@ -46,7 +46,7 @@ Keep the implementation small and shell-first. Do not add a daemon, compiled com
    bash tests/run.sh
    ```
 
-   `make test TEST=picker` is equivalent to the focused command. Valid groups are `state-list`, `picker`, `detection`, `hooks`, and `installer`.
+   Multiple groups run in parallel by default. Use `bash tests/run.sh --serial` when sequential output is easier to debug. `make test TEST=picker` is equivalent to the focused command. Valid groups are `state-list`, `picker`, `detection`, `hooks`, and `installer`.
 
 4. Run shell syntax checks:
 
@@ -103,6 +103,7 @@ Tests must use a private tmux server, `TMUX_TMPDIR`, and `_ZO_DATA_DIR`. The sha
 - Preserve the modal behavior: `n` opens the directory picker, `/` enters filter mode, and Esc first leaves filter mode and then closes or returns to the previous picker.
 - Changing the query resets the cursor to the first row (`change:first`) instead of keeping the previously focused row.
 - `x` kills the window owning the pane under the cursor. Require a `y`/`Y` answer and reload with `--rows` instead of leaving the picker.
+- `X` kills old agent windows in bulk. A window qualifies only when all its visible agent rows are day-old; deduplicate panes by window, require one `y`/`Y` answer, and preserve every window in the current client's session, windows in sessions attached to any client, and windows with `blocked` or `working` rows. Session-only rows and detected-agent rows are not candidates.
 - Use `exec fzf` and process substitution so picker transitions do not leave waiting shells behind.
 
 ### Theme changes

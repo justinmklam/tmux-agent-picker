@@ -3,7 +3,7 @@ set -u
 
 TMUX_BIN=${TMUX_BIN:-tmux}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-NORMAL_FOOTER='Enter  n  x kill  /  j/k  q/Esc'
+NORMAL_FOOTER='Enter  n  x kill  X kill old  /  j/k  q/Esc'
 FILTER_FOOTER='type to filter  Enter  Esc back'
 EMPTY_FOOTER='no agents  Enter  n  /  j/k  q/Esc'
 BORDER_LABEL=' agents '
@@ -670,6 +670,157 @@ current_pane_for_client() {
   fi
 }
 
+# Print the window id and name for every window whose visible agent rows are
+# all in the day-age bucket. The current session, windows in sessions attached
+# to any client, and windows containing a blocked or working agent are
+# protected. The marker check matches the age the picker renders, so a day-old
+# row is old for this action too.
+old_windows() {
+  local current_pane=${1:-} current_window='' current_session='' pane window window_name session attached
+  local pane_key window_key state display
+  local -a pane_windows=() window_names=() window_attached=() window_current_session=()
+  local -a window_has_agent=() window_all_old=() window_protected=()
+
+  if [[ -n $current_pane ]]; then
+    current_window=$("$TMUX_BIN" display-message -p -t "$current_pane" '#{window_id}' 2>/dev/null || true)
+    current_session=$("$TMUX_BIN" display-message -p -t "$current_pane" '#{session_id}' 2>/dev/null || true)
+    current_window=${current_window#@}
+    # Failing closed avoids treating an unresolvable current session as safe.
+    [[ -n $current_window && -n $current_session ]] || return 0
+  fi
+
+  while IFS=$'\x1f' read -r pane window window_name session attached; do
+    [[ $pane == %* && $window == @* ]] || continue
+    pane_key=${pane#%}
+    window_key=${window#@}
+    pane_windows[$pane_key]=$window_key
+    window_names[$window_key]=$window_name
+    if [[ -n $current_session && $session == "$current_session" ]]; then
+      window_current_session[$window_key]=1
+    fi
+    if [[ ${window_attached[$window_key]:-0} != 0 || $attached != 0 ]]; then
+      window_attached[$window_key]=1
+    else
+      window_attached[$window_key]=0
+    fi
+  done < <("$TMUX_BIN" list-panes -a \
+    -F $'#{pane_id}\x1f#{window_id}\x1f#{window_name}\x1f#{session_id}\x1f#{session_attached}' \
+    2>/dev/null || true)
+
+  while IFS=$'\t' read -r pane session display; do
+    [[ $pane == %* ]] || continue
+    display=${display#"${display%%[![:space:]]*}"}
+    state=${display%%[[:space:]]*}
+    case $state in
+      blocked|working|done|idle) ;;
+      *) continue ;;
+    esac
+    pane_key=${pane#%}
+    window_key=${pane_windows[$pane_key]:-}
+    [[ -n $window_key ]] || continue
+    window_has_agent[$window_key]=1
+    case ${window_all_old[$window_key]:-1} in
+      0) ;;
+      *)
+        if [[ $display == *"${AGE_MARKERS[3]}"[0-9]*d"$AGE_MARKER_END"* ]]; then
+          window_all_old[$window_key]=1
+        else
+          window_all_old[$window_key]=0
+        fi
+        ;;
+    esac
+    case $state in
+      blocked|working) window_protected[$window_key]=1 ;;
+    esac
+  done < <(list_agents "$current_pane" 1)
+
+  (( ${#window_has_agent[@]} > 0 )) || return 0
+  for window_key in "${!window_has_agent[@]}"; do
+    [[ ${window_all_old[$window_key]:-0} == 1 ]] || continue
+    [[ ${window_protected[$window_key]:-0} == 1 ]] && continue
+    [[ ${window_current_session[$window_key]:-0} == 1 ]] && continue
+    [[ -n $current_window && $window_key == "$current_window" ]] && continue
+    # Missing attachment data fails closed and keeps the window.
+    [[ ${window_attached[$window_key]:-1} == 0 ]] || continue
+    window_name=${window_names[$window_key]:-}
+    window_name=${window_name//$'\t'/ }
+    window_name=${window_name//$'\r'/ }
+    window_name=${window_name//$'\n'/ }
+    printf '@%s\t%s\n' "$window_key" "$window_name"
+  done
+}
+
+# Confirm and kill every old window. This always returns 0 because it runs from
+# an fzf binding that continues with a reload.
+kill_old_windows() {
+  local client='' current_pane window name answer
+  local -a targets=() safe_targets=()
+  local count=0 killed=0 failed=0 i safe_count=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --client)
+        if (( $# >= 2 )); then client=$2; shift 2; else client=''; shift; fi
+        ;;
+      *) shift ;;
+    esac
+  done
+  current_pane=$(current_pane_for_client "$client")
+  while IFS=$'\t' read -r window name; do
+    [[ -n $window ]] || continue
+    targets[$count]=$window
+    count=$((count + 1))
+  done < <(old_windows "$current_pane")
+
+  if (( count == 0 )); then
+    tty_write 'no old windows\n'
+    return 0
+  fi
+  if (( count == 1 )); then
+    tty_write 'kill 1 old window? [y/N] '
+  else
+    tty_write 'kill %d old windows? [y/N] ' "$count"
+  fi
+  answer=$(read_tty_key)
+  case "$answer" in
+    y | Y) ;;
+    *)
+      tty_write '\ncancelled\n'
+      return 0
+      ;;
+  esac
+
+  # Re-run selection after the prompt so a target that became current,
+  # attached, active, or fresher while the user was deciding is spared.
+  while IFS=$'\t' read -r window name; do
+    for ((i = 0; i < count; i++)); do
+      [[ ${targets[$i]} == "$window" ]] || continue
+      safe_targets[$safe_count]=$window
+      safe_count=$((safe_count + 1))
+      break
+    done
+  done < <(old_windows "$current_pane")
+  if (( safe_count == 0 )); then
+    tty_write '\nno old windows remain\n'
+    return 0
+  fi
+  targets=("${safe_targets[@]}")
+  count=$safe_count
+
+  for ((i = 0; i < count; i++)); do
+    if "$TMUX_BIN" kill-window -t "${targets[$i]}" >/dev/null 2>&1; then
+      killed=$((killed + 1))
+    else
+      failed=$((failed + 1))
+    fi
+  done
+  if (( failed > 0 )); then
+    tty_write '\nkilled %d old windows; %d failed\n' "$killed" "$failed"
+  else
+    tty_write '\nkilled %d old windows\n' "$killed"
+  fi
+  return 0
+}
+
 # Kill the window owning the pane under the cursor. Always returns 0: it runs
 # from an fzf binding that continues with a reload.
 kill_window_for_pane() {
@@ -772,7 +923,7 @@ escape_action() {
   agents=$(list_agents "$(current_pane_for_client "$client")" 1)
   has_agent_rows "$agents" || footer=$EMPTY_FOOTER
   footer=$(footer_for_listing "$footer" "$agents")
-  printf 'clear-query+hide-input+rebind(n,x,/,j,k)+change-footer(%s)' "$footer"
+  printf 'clear-query+hide-input+rebind(n,x,X,/,j,k)+change-footer(%s)' "$footer"
 }
 
 reload_action() {
@@ -797,7 +948,7 @@ reload_action() {
 filter_action() {
   local agents
   agents=$(list_agents '' 1)
-  printf 'show-input+unbind(n,x,/,j,k)+change-footer(%s)' \
+  printf 'show-input+unbind(n,x,X,/,j,k)+change-footer(%s)' \
     "$(footer_for_listing "$FILTER_FOOTER" "$agents")"
 }
 
@@ -824,6 +975,7 @@ interactive() {
     --preview-window='up:60%,follow,border-bottom' \
     --bind "n:become($root_q/bin/agent-new --client $client_q)" \
     --bind "x:execute($root_q/bin/agent-pick --kill {1} --client $client_q)+transform($root_q/bin/agent-pick --reload-action --client $client_q)" \
+    --bind "X:execute($root_q/bin/agent-pick --kill-old --client $client_q)+transform($root_q/bin/agent-pick --reload-action --client $client_q)" \
     --bind "/:transform($root_q/bin/agent-pick --filter-action)" \
     --bind 'j:down,k:up' \
     --bind 'ctrl-d:half-page-down,ctrl-u:half-page-up' \
@@ -873,6 +1025,15 @@ case "${1:-}" in
   --kill)
     shift
     kill_window_for_pane "$@"
+    ;;
+  --kill-old)
+    shift
+    kill_old_windows "$@"
+    ;;
+  --old-windows)
+    shift
+    parse_picker_args "$@"
+    old_windows "$(current_pane_for_client "$PICKER_CLIENT")"
     ;;
   --go)
     pane=${2:-}

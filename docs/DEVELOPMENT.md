@@ -45,7 +45,7 @@ The binding and hooks expand `$TMUX_AGENT_PICKER_ROOT` when the entrypoint is so
 | `tmux-agent-picker.tmux` | TPM plugin entrypoint. |
 | `tmux/tmux-agent-picker.tmux.conf` | tmux binding and focus hooks. |
 | `theme/catppuccin-mocha.tmux.conf` | Active theme values consumed by tmux and both fzf pickers. |
-| `tests/run.sh` | Test-group dispatcher: all groups by default, or named groups such as `bash tests/run.sh picker`. |
+| `tests/run.sh` | Test-group dispatcher: runs multiple groups in parallel, or sequentially with `--serial`. |
 | `tests/helpers.sh` | Shared test environment, assertions, polling helpers, and private tmux/zoxide cleanup. |
 | `tests/state-list.sh` | State, ordering, git-label, and colour tests. |
 | `tests/picker.sh` | Directory opener, modal picker, navigation, deletion, and preview tests. |
@@ -123,10 +123,13 @@ Keys:
 | `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page using fzf's `half-page-down` and `half-page-up` actions. |
 | `n` | Open the directory picker and switch to or create that session. |
 | `x` | Kill the window under the cursor. The prompt reads `kill window <name>? [y/N]` and only `y` or `Y` kills it. Sibling windows and the owning session remain. If it is the current session's last window, the popup client moves to another session first; with no alternate session, the kill is refused. |
-| `/` | Enter filter mode; `n` and `x` type normally there. Typing restarts the cursor at the first row. |
+| `X` | Kill every unprotected day-old agent window after one `y`/`Y` confirmation, then reload the picker. A window is eligible only when all its visible agent rows use the day age bucket. It skips the current client's session, windows in sessions attached to any client, and windows with a `blocked` or `working` agent; session-only and detected-agent rows are not candidates. |
+| `/` | Enter filter mode; `n`, `x`, and `X` type normally there. Typing restarts the cursor at the first row. |
 | `q` / `Esc` | Close the picker. `Esc` first clears the query and leaves filter mode. |
 
 Killing a window terminates every pane in it, including unsaved work. Sibling windows and the owning session remain; if the window was the session's last one, tmux also removes the empty session. The list reloads afterwards and keeps the picker open.
+
+Bulk cleanup reads the same picker metadata as the visible list, so it selects exactly the rows rendered with the day bucket (`[0-9]+d`). It groups those rows by `#{window_id}`, requires every visible agent row in the window to be day-old, and issues one confirmation before calling `kill-window` for each target. The current client's session is resolved directly from its session ID, so all its windows are protected even when attachment metadata is unavailable. Any other session whose `#{session_attached}` is nonzero is also protected, as is any window containing a visible `blocked` or `working` row. The private `--old-windows` action lists the resulting targets without killing them.
 
 The directory picker (`n`) lists zoxide directories, switches to a session whose path matches the selection, and otherwise creates a session named after the directory, adding `-2`, `-3`, … on name collisions. Absolute paths, `~`/`~/...`, and explicit `.`/`./...` or `..`/`../...` queries are opened directly; other text is fuzzy-matched against the listed directories, so a query such as `.pi/agent` can select the displayed `~/.pi/agent` row. `Esc` returns to the agent picker. The picker does not remove directories from zoxide; run `zoxide remove <directory>` yourself.
 
@@ -195,8 +198,9 @@ To add another theme, copy the file, change the five options, and update the `so
 ## Development commands
 
 ```sh
-make test    # all test groups on private tmux servers and zoxide data dirs
+make test    # all test groups in parallel on private tmux/zoxide state
 make test TEST=picker  # one group: state-list, picker, detection, hooks, or installer
+bash tests/run.sh --serial  # sequential output for debugging
 make check   # bash -n parse check, plus shellcheck when it is installed
 make reload  # tmux source-file ~/.tmux.conf
 bin/agent-install --status  # report agent integrations without writing
@@ -206,7 +210,7 @@ tmux-agent-picker status    # the same report, once the dispatcher is on PATH
 
 Run `make help` to list every target. The shared helper gives each test group a private `TMUX_TMPDIR` and `_ZO_DATA_DIR`; groups that need tmux start their own private server, so `make test` never touches your real tmux server, sessions, or zoxide history.
 
-For behaviour changes, add or update a focused test in the relevant `tests/<group>.sh` file first. Run it directly with `bash tests/<group>.sh`, or through the dispatcher with `bash tests/run.sh <group>`. Start private tmux servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect test setup.
+For behaviour changes, add or update a focused test in the relevant `tests/<group>.sh` file first. Run it directly with `bash tests/<group>.sh`, or through the dispatcher with `bash tests/run.sh <group>`. Multiple groups run in parallel by default; pass `--serial` before the group names to run them sequentially. Start private tmux servers with `-f /dev/null` so the user's `~/.tmux.conf` does not affect test setup.
 
 The installer tests run against an isolated home and override `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `COPILOT_HOME`, so they never read or write your real agent config. Keep that isolation when adding cases: a test that omits one of these variables will fall back to your home directory.
 

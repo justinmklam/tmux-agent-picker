@@ -204,6 +204,9 @@ CURSOR_TARGET_PANE=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s cursor-target
 CURSOR_TARGET_SIBLING=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t cursor-target: -n sibling-window 'exec sleep 3600')
 run_state "$CURSOR_TARGET_PANE" set pi blocked
 run_state "$CURSOR_TARGET_SIBLING" set pi idle
+now=$(date +%s)
+tmux_cmd set-option -pt "$CURSOR_TARGET_PANE" @ap_since "$now"
+tmux_cmd set-option -pt "$CURSOR_TARGET_SIBLING" @ap_since $((now - 10))
 env -u TMUX script -q /dev/null tmux -L "$SERVER" attach-session -t doomed >/dev/null 2>&1 &
 CLIENT_SCRIPT_PID=$!
 DOOMED_CLIENT=''
@@ -214,7 +217,7 @@ for _ in $(seq 1 100); do
 done
 [[ -n $DOOMED_CLIENT ]] || fail '(o2) doomed client did not attach'
 # The cursor target must lead the other non-current blocked groups by activity.
-sleep 1.1
+wait_for_next_second
 tmux_cmd switch-client -c "$DOOMED_CLIENT" -t cursor-target || fail '(o2) visits the cursor target'
 tmux_cmd switch-client -c "$DOOMED_CLIENT" -t doomed || fail '(o2) returns to the current group'
 KILLER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-killer "exec \"$INSTALL_ROOT/bin/agent-pick\" --client \"$DOOMED_CLIENT\"")
@@ -225,8 +228,11 @@ FIRST_ROW=$(tmux_cmd capture-pane -p -t "$KILLER" | grep -E 'blocked[[:space:]]+
   fail '(o2) current pane sorts first'
 }
 tmux_cmd send-keys -t "$KILLER" j
-sleep 0.2
+SECOND_ROW=$(picker_rows "$KILLER" | sed -n 2p)
+wait_for_focused_row "$KILLER" "$SECOND_ROW" || fail '(o2) moves to the second row before deleting'
 assert_match 'cursor-target' "$(picker_focused_row "$KILLER")" '(o2) moves to the second row before deleting'
+CURSOR_TARGET_LOCATION=$(tmux_cmd display-message -p -t "$CURSOR_TARGET_PANE" '#{session_name}:#{window_index}.#{pane_index}')
+[[ $(picker_rows "$KILLER") == *"$CURSOR_TARGET_LOCATION"* ]] || fail '(o2) target row is visible before delete'
 tmux_cmd send-keys -t "$KILLER" x
 wait_for "$KILLER" 'kill window cursor-window? [y/N]' || fail '(o2) prompts for the second-row window'
 tmux_cmd send-keys -t "$KILLER" y
@@ -241,14 +247,15 @@ wait_for_normal "$KILLER" || fail '(o2) picker stays open after second-row delet
 ROWS_AFTER_DELETE=''
 for i in $(seq 1 100); do
   ROWS_AFTER_DELETE=$(picker_rows "$KILLER")
-  [[ -n $ROWS_AFTER_DELETE && $ROWS_AFTER_DELETE != *"$CURSOR_TARGET_PANE"* ]] && break
+  [[ -n $ROWS_AFTER_DELETE && $ROWS_AFTER_DELETE != *"$CURSOR_TARGET_LOCATION"* ]] && break
   sleep 0.05
 done
-[[ -n $ROWS_AFTER_DELETE && $ROWS_AFTER_DELETE != *"$CURSOR_TARGET_PANE"* ]] || fail '(o2) reload drops the deleted window row'
+[[ -n $ROWS_AFTER_DELETE && $ROWS_AFTER_DELETE != *"$CURSOR_TARGET_LOCATION"* ]] || fail '(o2) reload drops the deleted window row'
 FOCUSED_AFTER_DELETE=$(picker_focused_row "$KILLER")
 assert_eq "$(printf '%s\n' "$ROWS_AFTER_DELETE" | sed -n 2p)" "$FOCUSED_AFTER_DELETE" '(o2) second-row delete preserves cursor position'
+FIRST_PICKER_ROW=$(picker_rows "$KILLER" | head -n 1)
 tmux_cmd send-keys -t "$KILLER" k
-sleep 0.2
+wait_for_focused_row "$KILLER" "$FIRST_PICKER_ROW" || fail '(o2) returns to the first row for the next delete'
 assert_eq "$(picker_rows "$KILLER" | head -n 1)" "$(picker_focused_row "$KILLER")" '(o2) returns to the first row for the next delete'
 tmux_cmd send-keys -t "$KILLER" x
 wait_for "$KILLER" 'kill window doomed-window? [y/N]' || fail '(o2) x prompts before killing'
@@ -353,7 +360,8 @@ wait_for_normal "$PICKER" || fail '(r) picker did not start'
 tmux_cmd send-keys -t "$PICKER" /
 wait_for "$PICKER" 'type to filter' || fail '(r) filter mode did not open'
 tmux_cmd send-keys -t "$PICKER" t i r a
-sleep 0.3
+wait_for "$PICKER" 'filter> tira' || fail '(r) filter query was not accepted'
+wait_for_first_row_match "$PICKER" 'session[[:space:]]+tira' || fail '(r) filter ranks the exact match first'
 FIRST_ROW=$(tmux_cmd capture-pane -p -t "$PICKER" | grep -E '^ *(>|▌)? *(blocked|done|idle|working|session)[[:space:]]' | head -n 1)
 [[ $FIRST_ROW =~ session[[:space:]]+tira ]] || { printf '%s\n' "$FIRST_ROW" >&2; fail '(r) filter ranks the exact match first'; }
 ok '(r) filter ranks the exact match first'
@@ -366,15 +374,15 @@ tmux_cmd kill-session -t tira
 # the row that happened to be focused before filtering.
 PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-picker-cursor "exec \"$INSTALL_ROOT/bin/agent-pick\"")
 wait_for_normal "$PICKER" || fail '(u) cursor picker did not start'
+THIRD_ROW=$(picker_rows "$PICKER" | sed -n 3p)
 tmux_cmd send-keys -t "$PICKER" j
-sleep 0.2
 tmux_cmd send-keys -t "$PICKER" j
-sleep 0.3
+wait_for_focused_row "$PICKER" "$THIRD_ROW" || fail '(u) j moves the cursor down the list'
 assert_eq "$(picker_rows "$PICKER" | sed -n 3p)" "$(picker_focused_row "$PICKER")" '(u) j moves the cursor down the list'
 tmux_cmd send-keys -t "$PICKER" /
 wait_for "$PICKER" 'type to filter' || fail '(u) filter mode did not open'
 tmux_cmd send-keys -t "$PICKER" p
-sleep 0.3
+wait_for_focus_first_row "$PICKER" || fail '(u) typing resets the cursor to the first row'
 assert_eq "$(picker_rows "$PICKER" | head -n 1)" "$(picker_focused_row "$PICKER")" '(u) typing resets the cursor to the first row'
 tmux_cmd send-keys -t "$PICKER" Escape
 tmux_cmd send-keys -t "$PICKER" Escape
@@ -401,21 +409,22 @@ WRAP_SCREEN=$(tmux_cmd capture-pane -p -t "$WRAP_PICKER")
 WRAP_FIRST=$(picker_rows "$WRAP_PICKER" | head -n 1)
 WRAP_LAST=$(picker_rows "$WRAP_PICKER" | tail -n 1)
 assert_eq "$WRAP_FIRST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) starts at the first row'
+WRAP_SECOND=$(picker_rows "$WRAP_PICKER" | sed -n 2p)
 tmux_cmd send-keys -t "$WRAP_PICKER" j
-sleep 0.1
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_SECOND" || fail '(u2) j moves to the second row'
 tmux_cmd send-keys -t "$WRAP_PICKER" j
-sleep 0.1
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_LAST" || fail '(u2) j moves to the last row'
 tmux_cmd send-keys -t "$WRAP_PICKER" j
-sleep 0.3
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_FIRST" || fail '(u2) j wraps from the bottom'
 assert_eq "$WRAP_FIRST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) j wraps from the bottom'
 tmux_cmd send-keys -t "$WRAP_PICKER" k
-sleep 0.3
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_LAST" || fail '(u2) k wraps from the top'
 assert_eq "$WRAP_LAST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) k wraps from the top'
 tmux_cmd send-keys -t "$WRAP_PICKER" Down
-sleep 0.3
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_FIRST" || fail '(u2) Down wraps from the bottom'
 assert_eq "$WRAP_FIRST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) Down wraps from the bottom'
 tmux_cmd send-keys -t "$WRAP_PICKER" Up
-sleep 0.3
+wait_for_focused_row "$WRAP_PICKER" "$WRAP_LAST" || fail '(u2) Up wraps from the top'
 assert_eq "$WRAP_LAST" "$(picker_focused_row "$WRAP_PICKER")" '(u2) Up wraps from the top'
 tmux_cmd send-keys -t "$WRAP_PICKER" q
 
@@ -442,16 +451,17 @@ SCROLL_FIRST=$(printf '%s\n' "$SCROLL_BEFORE" | head -n 1)
 SCROLL_VISIBLE=$(printf '%s\n' "$SCROLL_BEFORE" | wc -l | tr -d ' ')
 (( SCROLL_VISIBLE >= 5 )) || fail '(u3) test list does not fill the picker viewport'
 assert_eq "$SCROLL_FIRST" "$(picker_focused_row "$SCROLL_PICKER")" '(u3) starts at the first row'
+SCROLL_EXPECTED=$((SCROLL_VISIBLE / 2 + 1))
+SCROLL_EXPECTED_ROW=$(printf '%s\n' "$SCROLL_BEFORE" | sed -n "${SCROLL_EXPECTED}p")
 tmux_cmd send-keys -t "$SCROLL_PICKER" C-d
-sleep 0.3
+wait_for_focused_row "$SCROLL_PICKER" "$SCROLL_EXPECTED_ROW" || fail '(u3) ctrl-d moves down by half a page'
 SCROLL_FOCUSED=$(picker_focused_row "$SCROLL_PICKER")
 [[ -n $SCROLL_FOCUSED && $SCROLL_FOCUSED != "$SCROLL_FIRST" ]] || fail '(u3) ctrl-d moves down the session list'
 SCROLL_INDEX=$(printf '%s\n' "$SCROLL_BEFORE" | grep -nFx -- "$SCROLL_FOCUSED" | cut -d: -f1)
 [[ $SCROLL_INDEX =~ ^[0-9]+$ ]] || fail '(u3) ctrl-d keeps the cursor within the visible page'
-SCROLL_EXPECTED=$((SCROLL_VISIBLE / 2 + 1))
 assert_eq "$SCROLL_EXPECTED" "$SCROLL_INDEX" '(u3) ctrl-d moves down by half a page'
 tmux_cmd send-keys -t "$SCROLL_PICKER" C-u
-sleep 0.3
+wait_for_focused_row "$SCROLL_PICKER" "$SCROLL_FIRST" || fail '(u3) ctrl-u moves up by half a page'
 assert_eq "$SCROLL_FIRST" "$(picker_focused_row "$SCROLL_PICKER")" '(u3) ctrl-u moves up by half a page'
 tmux_cmd send-keys -t "$SCROLL_PICKER" q
 SERVER=$OLD_SERVER
@@ -470,7 +480,7 @@ PREVIEW_PANE=$(tmux_cmd new-session -d -P -F '#{pane_id}' -x 100 -y 80 -s ap-pre
 run_state "$PREVIEW_PANE" set pi blocked
 PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-picker-preview "TMUX_PANE=$PREVIEW_PANE exec \"$INSTALL_ROOT/bin/agent-pick\"")
 wait_for_normal "$PICKER" || fail '(u2) preview picker did not start'
-sleep 0.5
+wait_for "$PICKER" 'preview-bottom' || fail '(u2) preview shows the bottom of the pane'
 PREVIEW_SCREEN=$(tmux_cmd capture-pane -p -t "$PICKER")
 [[ $PREVIEW_SCREEN == *preview-bottom* ]] || {
   printf '%s\n' "$PREVIEW_SCREEN" >&2
@@ -617,5 +627,166 @@ for i in $(seq 1 100); do
 done
 assert_eq 1 "$(tmux_cmd display-message -p -t "$PICKER" '#{pane_dead}')" '(o) empty picker closes normally'
 
+
+# (o4) X purges day-old agent windows after one confirmation. A window is old
+# only when every agent row in it is day-old; current, attached, and
+# blocked/working windows are protected.
+now=$(date +%s)
+OLD_ALPHA=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-alpha -n old-alpha-window -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_ALPHA" set pi done
+tmux_cmd set-option -pt "$OLD_ALPHA" @ap_since $((now - 90000))
+OLD_BETA=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-beta -n old-beta-window -c "$TMP_ROOT" 'exec sleep 3600')
+OLD_BETA_WINDOW=$(tmux_cmd display-message -p -t "$OLD_BETA" '#{window_id}')
+OLD_BETA_SECOND=$(tmux_cmd split-window -d -P -F '#{pane_id}' -t "$OLD_BETA_WINDOW" -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_BETA" set pi done
+run_state "$OLD_BETA_SECOND" set pi done
+tmux_cmd set-option -pt "$OLD_BETA" @ap_since $((now - 90000))
+tmux_cmd set-option -pt "$OLD_BETA_SECOND" @ap_since $((now - 90000))
+OLD_MIXED=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-mixed -n old-mixed-window -c "$TMP_ROOT" 'exec sleep 3600')
+OLD_MIXED_WINDOW=$(tmux_cmd display-message -p -t "$OLD_MIXED" '#{window_id}')
+OLD_MIXED_FRESH=$(tmux_cmd split-window -d -P -F '#{pane_id}' -t "$OLD_MIXED_WINDOW" -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_MIXED" set pi done
+run_state "$OLD_MIXED_FRESH" set pi idle
+tmux_cmd set-option -pt "$OLD_MIXED" @ap_since $((now - 90000))
+tmux_cmd set-option -pt "$OLD_MIXED_FRESH" @ap_since $((now - 10))
+OLD_BLOCKED=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-blocked -n old-blocked-window -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_BLOCKED" set pi blocked
+tmux_cmd set-option -pt "$OLD_BLOCKED" @ap_since $((now - 180000))
+OLD_RECENT=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-recent -n old-recent-window -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_RECENT" set pi done
+tmux_cmd set-option -pt "$OLD_RECENT" @ap_since $((now - 90))
+OLD_ATTACHED=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-attached -n old-attached-window -c "$TMP_ROOT" 'exec sleep 3600')
+OLD_ATTACHED_WINDOW=$(tmux_cmd display-message -p -t "$OLD_ATTACHED" '#{window_id}')
+OLD_ATTACHED_BACKGROUND=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t old-attached: -n old-attached-bg -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_ATTACHED" set pi done
+run_state "$OLD_ATTACHED_BACKGROUND" set pi done
+tmux_cmd set-option -pt "$OLD_ATTACHED" @ap_since $((now - 90000))
+tmux_cmd set-option -pt "$OLD_ATTACHED_BACKGROUND" @ap_since $((now - 90000))
+env -u TMUX script -q /dev/null tmux -L "$SERVER" attach-session -t old-attached >/dev/null 2>&1 &
+CLIENT_SCRIPT_PID=$!
+OLD_ATTACHED_CLIENT=''
+for _ in $(seq 1 100); do
+  OLD_ATTACHED_CLIENT=$(tmux_cmd list-clients -F '#{client_name} #{session_name}' 2>/dev/null |
+    awk '$2 == "old-attached" { print $1; exit }' || true)
+  [[ -n $OLD_ATTACHED_CLIENT ]] && break
+  sleep 0.05
+done
+[[ -n $OLD_ATTACHED_CLIENT ]] || fail '(o4) old attached client did not attach'
+OLD_LINKED=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-linked-source -n old-linked-window -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_LINKED" set pi done
+tmux_cmd set-option -pt "$OLD_LINKED" @ap_since $((now - 90000))
+OLD_LINKED_WINDOW=$(tmux_cmd display-message -p -t "$OLD_LINKED" '#{window_id}')
+tmux_cmd link-window -s "$OLD_LINKED_WINDOW" -t old-attached: || fail '(o4) links an old window into the attached session'
+tmux_cmd select-window -t "$OLD_ATTACHED_WINDOW"
+OLD_ATTACHED_SESSION_BEFORE=$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{session_name}')
+OLD_ATTACHED_WINDOW_BEFORE=$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{window_id}')
+assert_eq old-attached "$OLD_ATTACHED_SESSION_BEFORE" '(o4) records the popup client session'
+assert_eq "$OLD_ATTACHED_WINDOW" "$OLD_ATTACHED_WINDOW_BEFORE" '(o4) records the popup client active window'
+OLD_DETACHED_CURRENT=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-detached-current -n old-detached-active -c "$TMP_ROOT" 'exec sleep 3600')
+OLD_DETACHED_CURRENT_WINDOW=$(tmux_cmd display-message -p -t "$OLD_DETACHED_CURRENT" '#{window_id}')
+OLD_DETACHED_BACKGROUND=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t old-detached-current: -n old-detached-bg -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_DETACHED_CURRENT" set pi done
+run_state "$OLD_DETACHED_BACKGROUND" set pi done
+tmux_cmd set-option -pt "$OLD_DETACHED_CURRENT" @ap_since $((now - 90000))
+tmux_cmd set-option -pt "$OLD_DETACHED_BACKGROUND" @ap_since $((now - 90000))
+tmux_cmd select-window -t "$OLD_DETACHED_CURRENT_WINDOW"
+OLD_DETACHED_WINDOWS=$(TMUX_PANE="$OLD_DETACHED_CURRENT" "$ROOT/bin/agent-pick" --old-windows 2>/dev/null || true)
+assert_eq "$(printf 'old-alpha-window\nold-beta-window')" \
+  "$(printf '%s\n' "$OLD_DETACHED_WINDOWS" | awk -F '\t' 'NF >= 2 { print $2 }' | LC_ALL=C sort)" \
+  '(o4) current session windows are protected without attachment metadata'
+OLD_WINDOWS=$(TMUX_PANE="$OLD_ALPHA" "$ROOT/bin/agent-pick" --old-windows 2>/dev/null || true)
+assert_eq "$(printf 'old-beta-window\nold-detached-active\nold-detached-bg')" \
+  "$(printf '%s\n' "$OLD_WINDOWS" | awk -F '\t' 'NF >= 2 { print $2 }' | LC_ALL=C sort)" \
+  '(o4) only fully day-old windows are purge candidates'
+OLD_WINDOWS_FOR_CLIENT=$("$ROOT/bin/agent-pick" --old-windows --client "$OLD_ATTACHED_CLIENT" 2>/dev/null || true)
+assert_eq "$(printf 'old-alpha-window\nold-beta-window\nold-detached-active\nold-detached-bg')" "$(printf '%s\n' "$OLD_WINDOWS_FOR_CLIENT" | awk -F '\t' 'NF >= 2 { print $2 }' | LC_ALL=C sort)" \
+  '(o4) client-qualified listing protects the attached session'
+tmux_cmd kill-session -t old-detached-current 2>/dev/null || true
+PICKER_OLD_CURRENT=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-picker-old-current -c "$TMP_ROOT" 'exec sleep 3600')
+PICKER_OLD_CURRENT_WINDOW=$(tmux_cmd display-message -p -t "$PICKER_OLD_CURRENT" '#{window_id}')
+run_state "$PICKER_OLD_CURRENT" set pi done
+tmux_cmd set-option -pt "$PICKER_OLD_CURRENT" @ap_since $((now - 90000))
+OLD_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-old-picker "exec \"$INSTALL_ROOT/bin/agent-pick\"")
+PICKER_WINDOW=$(tmux_cmd display-message -p -t "$OLD_PICKER" '#{window_id}')
+tmux_cmd select-window -t "$OLD_PICKER"
+wait_for_normal "$OLD_PICKER" || fail '(o4) old-window picker did not start'
+tmux_cmd send-keys -t "$OLD_PICKER" -l -- X
+wait_for "$OLD_PICKER" 'kill 2 old windows? [y/N]' || fail '(o4) X prompts once with the old window count'
+tmux_cmd send-keys -t "$OLD_PICKER" n
+wait_for_normal "$OLD_PICKER" || fail '(o4) declining old-window purge returns to the picker'
+assert_eq 1 "$(tmux_cmd list-sessions -F '#{session_name}' | grep -c -x -- old-alpha)" '(o4) declining keeps the first old window'
+assert_eq 1 "$(tmux_cmd list-sessions -F '#{session_name}' | grep -c -x -- old-beta)" '(o4) declining keeps the second old window'
+assert_eq "$OLD_ATTACHED_SESSION_BEFORE" "$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{session_name}')" \
+  '(o4) declining leaves the popup client session unchanged'
+assert_eq "$OLD_ATTACHED_WINDOW_BEFORE" "$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{window_id}')" \
+  '(o4) declining leaves the popup client window unchanged'
+assert_eq "$PICKER_OLD_CURRENT_WINDOW" "$(tmux_cmd display-message -p -t "$PICKER_OLD_CURRENT_WINDOW" '#{window_id}')" \
+  '(o4) declining keeps an old background window in the picker session'
+tmux_cmd send-keys -t "$OLD_PICKER" -l -- X
+wait_for "$OLD_PICKER" 'kill 2 old windows? [y/N]' || fail '(o4) X prompts again after declining'
+tmux_cmd send-keys -t "$OLD_PICKER" y
+for i in $(seq 1 100); do
+  [[ -z $(tmux_cmd list-sessions -F '#{session_name}' | grep -x -e old-alpha -e old-beta || true) ]] && break
+  sleep 0.05
+done
+assert_eq '' "$(tmux_cmd list-sessions -F '#{session_name}' | grep -x -e old-alpha -e old-beta || true)" \
+  '(o4) confirming kills every unprotected day-old window'
+assert_eq "$OLD_ATTACHED_SESSION_BEFORE" "$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{session_name}')" \
+  '(o4) confirming leaves the popup client session unchanged'
+assert_eq "$OLD_ATTACHED_WINDOW_BEFORE" "$(tmux_cmd display-message -p -t "$OLD_ATTACHED_CLIENT" '#{window_id}')" \
+  '(o4) confirming leaves the popup client window unchanged'
+assert_eq "$PICKER_OLD_CURRENT_WINDOW" "$(tmux_cmd display-message -p -t "$PICKER_OLD_CURRENT_WINDOW" '#{window_id}')" \
+  '(o4) confirming keeps an old background window in the picker session'
+assert_eq ap-test "$(tmux_cmd display-message -p -t "$OLD_PICKER" '#{session_name}')" \
+  '(o4) the picker remains in its original session'
+assert_eq "$PICKER_WINDOW" "$(tmux_cmd display-message -p -t "$OLD_PICKER" '#{window_id}')" \
+  '(o4) the picker remains in its original window'
+assert_eq 3 "$(tmux_cmd list-windows -t old-attached -F '#{window_id}' | wc -l | tr -d ' ')" \
+  '(o4) keeps every window in the popup client session'
+for session in old-mixed old-blocked old-recent old-attached; do
+  assert_eq 1 "$(tmux_cmd list-sessions -F '#{session_name}' | grep -c -x -- "$session")" "(o4) keeps $session"
+done
+wait_for_normal "$OLD_PICKER" || fail '(o4) picker stays open after old-window purge'
+for i in $(seq 1 100); do
+  OLD_SCREEN=$(tmux_cmd capture-pane -p -t "$OLD_PICKER")
+  [[ $OLD_SCREEN != *old-alpha* && $OLD_SCREEN != *old-beta* ]] && break
+  sleep 0.05
+done
+[[ $OLD_SCREEN != *old-alpha* && $OLD_SCREEN != *old-beta* ]] || fail '(o4) reload removes purged rows'
+ok '(o4) reload removes purged rows'
+tmux_cmd send-keys -t "$OLD_PICKER" q
+tmux_cmd kill-window -t "$PICKER_OLD_CURRENT_WINDOW" 2>/dev/null || true
+for session in old-mixed old-blocked old-recent old-attached old-linked-source; do
+  tmux_cmd kill-session -t "$session" 2>/dev/null || true
+done
+kill "$CLIENT_SCRIPT_PID" >/dev/null 2>&1 || true
+CLIENT_SCRIPT_PID=''
+
+# The confirmed set is revalidated after the prompt: a row that becomes
+# blocked while the user is deciding must not be killed.
+OLD_RACE_A=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-race-a -n old-race-a-window -c "$TMP_ROOT" 'exec sleep 3600')
+OLD_RACE_B=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s old-race-b -n old-race-b-window -c "$TMP_ROOT" 'exec sleep 3600')
+run_state "$OLD_RACE_A" set pi done
+run_state "$OLD_RACE_B" set pi done
+tmux_cmd set-option -pt "$OLD_RACE_A" @ap_since $((now - 90000))
+tmux_cmd set-option -pt "$OLD_RACE_B" @ap_since $((now - 90000))
+OLD_RACE_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t ap-test: -n ap-old-race-picker "exec \"$INSTALL_ROOT/bin/agent-pick\"")
+wait_for_normal "$OLD_RACE_PICKER" || fail '(o4) race picker did not start'
+tmux_cmd send-keys -t "$OLD_RACE_PICKER" -l -- X
+wait_for "$OLD_RACE_PICKER" 'kill 2 old windows? [y/N]' || fail '(o4) race prompt shows both original targets'
+run_state "$OLD_RACE_A" set pi blocked
+tmux_cmd set-option -pt "$OLD_RACE_A" @ap_since $((now - 90000))
+tmux_cmd send-keys -t "$OLD_RACE_PICKER" y
+for i in $(seq 1 100); do
+  [[ -z $(tmux_cmd list-sessions -F '#{session_name}' | grep -x -- old-race-b || true) ]] && break
+  sleep 0.05
+done
+assert_eq '' "$(tmux_cmd list-sessions -F '#{session_name}' | grep -x -- old-race-b || true)" \
+  '(o4) revalidation still kills the unchanged old window'
+assert_eq 1 "$(tmux_cmd list-sessions -F '#{session_name}' | grep -c -x -- old-race-a)" \
+  '(o4) revalidation spares a window that became blocked'
+wait_for_normal "$OLD_RACE_PICKER" || fail '(o4) race picker stays open'
+tmux_cmd send-keys -t "$OLD_RACE_PICKER" q
+tmux_cmd kill-session -t old-race-a 2>/dev/null || true
 
 printf 'all tests passed\n'

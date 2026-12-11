@@ -72,13 +72,13 @@ tmux_cmd kill-window -t "$SUB_PANE"
 tmux_cmd kill-window -t "$WT_PANE"
 
 # (b) identical state does not refresh since.
-BEFORE=$(pane_option "$PI_PANE" '#{@ap_since}')
-sleep 1
+tmux_cmd set-option -pt "$PI_PANE" @ap_since 123
 run_state "$PI_PANE" set pi working
-assert_eq "$BEFORE" "$(pane_option "$PI_PANE" '#{@ap_since}')" '(b) repeated state keeps since'
+assert_eq 123 "$(pane_option "$PI_PANE" '#{@ap_since}')" '(b) repeated state keeps since'
 
 # (c) changed state refreshes since.
-sleep 1
+tmux_cmd set-option -pt "$PI_PANE" @ap_since 1
+BEFORE=1
 run_state "$PI_PANE" set pi blocked
 AFTER=$(pane_option "$PI_PANE" '#{@ap_since}')
 [[ $AFTER -gt $BEFORE ]] || fail '(c) changed state refreshes since'
@@ -199,7 +199,7 @@ if command -v script >/dev/null 2>&1; then
   rank_visit() {
     local session
     # Activity has whole-second precision. Separate visits whose order matters.
-    sleep 1.1
+    wait_for_next_second
     for session in "$@"; do
       tmux_cmd switch-client -c "$CLIENT_NAME" -t "=$session" || fail "(g5) visits $session"
     done

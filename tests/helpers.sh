@@ -167,6 +167,16 @@ wait_for_child() {
   return 1
 }
 
+# tmux session_activity has whole-second precision. Wait for a fresh timestamp
+# when a test needs visits to have distinct activity values.
+wait_for_next_second() {
+  local start
+  start=$(date +%s)
+  while [[ $(date +%s) == "$start" ]]; do
+    sleep 0.02
+  done
+}
+
 # fzf draws the focused list line with a bold pointer and the `bg+` colour, so an
 # attribute-preserving capture can report the row under the cursor.
 picker_rows() {
@@ -197,4 +207,41 @@ picker_focused_row() {
     head -n 1 |
     sed -E $'s/\033\\[[0-9;]*m//g' |
     sed -E 's/^(▌| )+//; s/[│╭╮╰╯].*$//; s/[[:space:]]+$//' || true
+}
+
+wait_for_focused_row() {
+  local pane=$1 expected=$2 i actual
+  [[ -n $expected ]] || return 2
+  for i in $(seq 1 100); do
+    actual=$(picker_focused_row "$pane")
+    [[ $actual == "$expected" ]] && return 0
+    sleep 0.05
+  done
+  printf 'timed out waiting for focused row %q in pane %s, got %q\n' \
+    "$expected" "$pane" "$actual" >&2
+  return 1
+}
+
+wait_for_focus_first_row() {
+  local pane=$1 i first actual
+  for i in $(seq 1 100); do
+    first=$(picker_rows "$pane" | head -n 1)
+    actual=$(picker_focused_row "$pane")
+    [[ -n $first && $actual == "$first" ]] && return 0
+    sleep 0.05
+  done
+  printf 'timed out waiting for focus on the first row in pane %s\n' "$pane" >&2
+  return 1
+}
+
+wait_for_first_row_match() {
+  local pane=$1 pattern=$2 i first
+  for i in $(seq 1 100); do
+    first=$(picker_rows "$pane" | head -n 1)
+    [[ $first =~ $pattern ]] && return 0
+    sleep 0.05
+  done
+  printf 'timed out waiting for first row matching %q in pane %s, got %q\n' \
+    "$pattern" "$pane" "$first" >&2
+  return 1
 }
