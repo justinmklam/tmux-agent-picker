@@ -333,9 +333,9 @@ CLIENT_SCRIPT_PID=''
 
 tmux_cmd send-keys -t "$PICKER" /
 wait_for "$PICKER" 'type to filter' || fail '(p) filter mode did not open'
-tmux_cmd send-keys -t "$PICKER" n X x
-wait_for "$PICKER" 'nXx' || fail '(p) query was not accepted'
-ok '(p) lets n and x type while filtering'
+tmux_cmd send-keys -t "$PICKER" n X x J K
+wait_for "$PICKER" 'nXxJK' || fail '(p) query was not accepted'
+ok '(p) lets n, x, X, J, and K type while filtering'
 tmux_cmd send-keys -t "$PICKER" Escape
 wait_for_normal "$PICKER" || fail '(p) Esc did not leave filter mode'
 SCREEN=$(tmux_cmd capture-pane -p -t "$PICKER")
@@ -436,6 +436,71 @@ wait_for_normal "$WRAP_SINGLE_PICKER" || fail '(u2) singular picker did not star
 WRAP_SINGLE_SCREEN=$(tmux_cmd capture-pane -p -t "$WRAP_SINGLE_PICKER")
 [[ $WRAP_SINGLE_SCREEN == *'1 session, 1 agent  ·  Enter'* && $WRAP_SINGLE_SCREEN != *'1 agents'* ]] || fail '(u2) footer uses the singular agent count'
 tmux_cmd send-keys -t "$WRAP_SINGLE_PICKER" q
+
+# (u4) J/K move between whole session groups instead of individual rows. Each
+# fixture group has two agent rows so the test also covers jumping from the
+# middle of a group.
+for session in ap-wrap group-alpha group-beta group-gamma; do
+  tmux_cmd kill-session -t "$session" 2>/dev/null || true
+done
+GROUP_ALPHA=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s group-alpha -c "$TMP_ROOT" 'exec sleep 3600')
+GROUP_ALPHA_SECOND=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t group-alpha: -n second 'exec sleep 3600')
+GROUP_BETA=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s group-beta -c "$TMP_ROOT" 'exec sleep 3600')
+GROUP_BETA_SECOND=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t group-beta: -n second 'exec sleep 3600')
+GROUP_GAMMA=$(tmux_cmd new-session -d -P -F '#{pane_id}' -s group-gamma -c "$TMP_ROOT" 'exec sleep 3600')
+GROUP_GAMMA_SECOND=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t group-gamma: -n second 'exec sleep 3600')
+now=$(date +%s)
+for pane in "$GROUP_ALPHA" "$GROUP_ALPHA_SECOND" "$GROUP_BETA" "$GROUP_BETA_SECOND" "$GROUP_GAMMA" "$GROUP_GAMMA_SECOND"; do
+  run_state "$pane" set pi working
+  tmux_cmd set-option -pt "$pane" @ap_since "$now"
+done
+GROUP_TMUX_COUNT="$TMP_ROOT/group-tmux-calls"
+REAL_TMUX=$(command -v tmux)
+cat >"$TMP_ROOT/tmux-count" <<EOF
+#!/bin/sh
+printf 'call\\n' >> '$GROUP_TMUX_COUNT'
+exec '$REAL_TMUX' "\$@"
+EOF
+chmod +x "$TMP_ROOT/tmux-count"
+GROUP_PICKER=$(tmux_cmd new-window -d -P -F '#{pane_id}' -t group-alpha: -n picker "TMUX_BIN='$TMP_ROOT/tmux-count' exec \"$ROOT/bin/agent-pick\"")
+wait_for_normal "$GROUP_PICKER" || fail '(u4) group picker did not start'
+GROUP_TMUX_CALLS_BEFORE=$(wc -l <"$GROUP_TMUX_COUNT" | tr -d ' ')
+(( GROUP_TMUX_CALLS_BEFORE > 0 )) || fail '(u4) counting tmux wrapper is active'
+GROUP_ROWS=$(picker_rows "$GROUP_PICKER")
+GROUP_METADATA=$(TMUX_PANE="$GROUP_PICKER" "$ROOT/bin/agent-pick" --rows)
+mapfile -t GROUP_STARTS < <(printf '%s\n' "$GROUP_METADATA" | awk -F '\t' '$2 != previous { print NR; previous = $2 }')
+(( ${#GROUP_STARTS[@]} == 3 )) || fail '(u4) fixture has three session groups'
+group_row_at() {
+  printf '%s\n' "$GROUP_ROWS" | sed -n "${1}p"
+}
+assert_eq "$(group_row_at "${GROUP_STARTS[0]}")" "$(picker_focused_row "$GROUP_PICKER")" '(u4) starts at the first group'
+tmux_cmd send-keys -t "$GROUP_PICKER" J
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[1]}")" || fail '(u4) J moves to the next group'
+tmux_cmd send-keys -t "$GROUP_PICKER" J
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[2]}")" || fail '(u4) J moves through groups'
+tmux_cmd send-keys -t "$GROUP_PICKER" J
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[0]}")" || fail '(u4) J wraps to the first group'
+tmux_cmd send-keys -t "$GROUP_PICKER" K
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[2]}")" || fail '(u4) K wraps to the last group'
+tmux_cmd send-keys -t "$GROUP_PICKER" K
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[1]}")" || fail '(u4) K moves to the previous group'
+# From the second row of a group, J and K still move by whole groups rather
+# than stopping at the current group's first row.
+tmux_cmd send-keys -t "$GROUP_PICKER" j
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "$((GROUP_STARTS[1] + 1))")" || fail '(u4) j enters the second group rows'
+tmux_cmd send-keys -t "$GROUP_PICKER" J
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[2]}")" || fail '(u4) J from mid-group reaches the next group'
+tmux_cmd send-keys -t "$GROUP_PICKER" j
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "$((GROUP_STARTS[2] + 1))")" || fail '(u4) j enters the last group rows'
+tmux_cmd send-keys -t "$GROUP_PICKER" K
+wait_for_focused_row "$GROUP_PICKER" "$(group_row_at "${GROUP_STARTS[1]}")" || fail '(u4) K from mid-group reaches the previous group'
+GROUP_TMUX_CALLS_AFTER=$(wc -l <"$GROUP_TMUX_COUNT" | tr -d ' ')
+assert_eq "$GROUP_TMUX_CALLS_BEFORE" "$GROUP_TMUX_CALLS_AFTER" '(u4) group jumps do not rescan tmux'
+tmux_cmd send-keys -t "$GROUP_PICKER" q
+for session in group-alpha group-beta group-gamma; do
+  tmux_cmd kill-session -t "$session" 2>/dev/null || true
+done
+tmux_cmd new-session -d -s ap-wrap -c "$TMP_ROOT" 'exec sleep 3600'
 
 # ctrl-d and ctrl-u use fzf's half-page actions. The session list is longer than
 # the viewport, so the focused row should move within the visible page rather

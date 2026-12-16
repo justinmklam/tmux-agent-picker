@@ -110,6 +110,7 @@ Which lifecycle events an integration should report is documented in [AGENT_SUPP
 - Picker transitions use `exec fzf` and process substitution so no waiting shells are left behind.
 - Agent order puts the current client pane first and keeps session groups contiguous. Blocked and working groups take priority. Finished, idle, and session-only groups share one activity-sorted tier.
 - `j`/`k` and Up/Down navigation wrap from either end of the list.
+- `J`/`K` jump to the first row of the next/previous session group and wrap from either end. From the middle of a group, they move to the adjacent group instead of stopping at the current group's first row. The listing precomputes both target positions as hidden row metadata, so the keypress only asks fzf to move; it does not rescan tmux or the process table.
 - A changed query restarts the cursor at the first row (`change:first`) so filtering never keeps a stale cursor position.
 - The list reloads after an action without closing the picker.
 - The footer starts with the total tmux session count (including sessions without an agent) and the number of agent rows. It uses `1 session` and `1 agent` for singular values and refreshes when filter mode, escape, or a reload re-renders the footer.
@@ -120,11 +121,12 @@ Keys:
 | --- | --- |
 | `Enter` | Go to the selected agent or session. |
 | `j` / `k` or Up/Down | Move the cursor down / up; navigation wraps at either end. |
+| `J` / `K` | Move to the first row of the next / previous session group; navigation wraps at either end. |
 | `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page using fzf's `half-page-down` and `half-page-up` actions. |
 | `n` | Open the directory picker and switch to or create that session. |
 | `x` | Kill the window under the cursor. The prompt reads `kill window <name>? [y/N]` and only `y` or `Y` kills it. Sibling windows and the owning session remain. If it is the current session's last window, the popup client moves to another session first; with no alternate session, the kill is refused. |
 | `X` | Kill every unprotected day-old agent window after one `y`/`Y` confirmation, then reload the picker. A window is eligible only when all its visible agent rows use the day age bucket. It skips the current client's session, windows in sessions attached to any client, and windows with a `blocked` or `working` agent; session-only and detected-agent rows are not candidates. |
-| `/` | Enter filter mode; `n`, `x`, and `X` type normally there. Typing restarts the cursor at the first row. |
+| `/` | Enter filter mode; `n`, `x`, `X`, `J`, and `K` type normally there. Typing restarts the cursor at the first row. |
 | `q` / `Esc` | Close the picker. `Esc` first clears the query and leaves filter mode. |
 
 Killing a window terminates every pane in it, including unsaved work. Sibling windows and the owning session remain; if the window was the session's last one, tmux also removes the empty session. The list reloads afterwards and keeps the picker open.

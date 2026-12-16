@@ -3,7 +3,7 @@ set -u
 
 TMUX_BIN=${TMUX_BIN:-tmux}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-NORMAL_FOOTER='Enter  n  x kill  X kill old  /  j/k  q/Esc'
+NORMAL_FOOTER='Enter  n  x kill  X kill old  /  j/k  J/K groups  q/Esc'
 FILTER_FOOTER='type to filter  Enter  Esc back'
 EMPTY_FOOTER='no agents  Enter  n  /  j/k  q/Esc'
 BORDER_LABEL=' agents '
@@ -894,7 +894,7 @@ coloured_agents() {
   # Load once so both pipeline subshells inherit the cached values instead of
   # each paying a tmux round trip.
   load_theme_options
-  list_agents "${1:-}" 1 | colour_agents
+  list_agents "${1:-}" 1 | colour_agents | add_group_jumps
 }
 
 go_to_pane() {
@@ -923,7 +923,7 @@ escape_action() {
   agents=$(list_agents "$(current_pane_for_client "$client")" 1)
   has_agent_rows "$agents" || footer=$EMPTY_FOOTER
   footer=$(footer_for_listing "$footer" "$agents")
-  printf 'clear-query+hide-input+rebind(n,x,X,/,j,k)+change-footer(%s)' "$footer"
+  printf 'clear-query+hide-input+rebind(n,x,X,/,j,k,J,K)+change-footer(%s)' "$footer"
 }
 
 reload_action() {
@@ -948,8 +948,35 @@ reload_action() {
 filter_action() {
   local agents
   agents=$(list_agents '' 1)
-  printf 'show-input+unbind(n,x,X,/,j,k)+change-footer(%s)' \
+  printf 'show-input+unbind(n,x,X,/,j,k,J,K)+change-footer(%s)' \
     "$(footer_for_listing "$FILTER_FOOTER" "$agents")"
+}
+
+# Append next/previous session-group positions as hidden row metadata. J/K can
+# then jump without rerunning the tmux and process-table listing on every key
+# press. Fields 1-4 keep their existing meaning for selection and preview.
+add_group_jumps() {
+  awk -F '\t' '
+    {
+      rows[NR] = $0
+      if ($2 != previous_session) {
+        groups++
+        starts[groups] = NR
+        group[NR] = groups
+        previous_session = $2
+      } else {
+        group[NR] = groups
+      }
+    }
+    END {
+      for (i = 1; i <= NR; i++) {
+        current = group[i]
+        next_position = (current == groups ? starts[1] : starts[current + 1])
+        previous_position = (current == 1 ? starts[groups] : starts[current - 1])
+        printf "%s\t%s\t%s\n", rows[i], next_position, previous_position
+      }
+    }
+  '
 }
 
 interactive() {
@@ -968,7 +995,7 @@ interactive() {
   [[ -n $theme ]] && fzf_colors=(--color="$theme")
 
   exec fzf \
-    --ansi --delimiter=$'\t' --nth=1,2,3.. --with-nth=3.. --tiebreak=index --reverse --cycle \
+    --ansi --delimiter=$'\t' --nth=1,2,3.. --with-nth=3..-3 --tiebreak=index --reverse --cycle \
     "${fzf_colors[@]}" \
     --with-shell 'bash -c' --no-input --prompt='filter> ' --footer "$footer" \
     --border-label="$BORDER_LABEL" --preview 'tmux capture-pane -ep -t {1}' \
@@ -978,12 +1005,14 @@ interactive() {
     --bind "X:execute($root_q/bin/agent-pick --kill-old --client $client_q)+transform($root_q/bin/agent-pick --reload-action --client $client_q)" \
     --bind "/:transform($root_q/bin/agent-pick --filter-action)" \
     --bind 'j:down,k:up' \
+    --bind "J:transform(printf 'pos(%s)' {5})" \
+    --bind "K:transform(printf 'pos(%s)' {6})" \
     --bind 'ctrl-d:half-page-down,ctrl-u:half-page-up' \
     --bind 'change:first' \
     --bind 'q:abort' \
     --bind "esc:transform($root_q/bin/agent-pick --escape-action --client $client_q)" \
     --bind "enter:become($root_q/bin/agent-pick --go {1} --client $client_q)" \
-    < <(colour_agents <<< "$agents")
+    < <(colour_agents <<< "$agents" | add_group_jumps)
 }
 
 parse_picker_args() {

@@ -124,14 +124,15 @@ Run `/reload` in pi, then press `prefix + a`.
 | --- | --- |
 | `Enter` | Go to the selected agent or session |
 | `j` / `k` or Up/Down | Move down / up; navigation wraps at either end |
+| `J` / `K` | Jump to the first row of the next / previous session group; navigation wraps at either end |
 | `Ctrl+D` / `Ctrl+U` | Scroll down / up by half a page |
 | `n` | Open the directory picker, then switch to or create that session |
 | `x` | Kill the window under the cursor; confirms with `y`/`Y` |
 | `X` | Kill all day-old agent windows; confirms once with `y`/`Y` |
-| `/` | Filter mode; `n`, `x`, and `X` type normally there |
+| `/` | Filter mode; `n`, `x`, `X`, `J`, and `K` type normally there |
 | `q` / `Esc` | Close; `Esc` first clears the query and leaves filter mode |
 
-The footer shows the total number of tmux sessions and the number of agent rows. The session count includes sessions without an agent, and filter mode keeps both counts visible.
+The footer shows the total number of tmux sessions and the number of agent rows. The session count includes sessions without an agent, and filter mode keeps both counts visible. `j`/`k` move one row; `J`/`K` treat each session group as one unit and move to the adjacent group's first row, including when starting from a later row in the group.
 
 `X` uses the same day-age bucket as the age column. A window is eligible only when every visible agent row in it is day-old, so a fresh or still-active sibling pane protects the whole window. It skips the current client's session, windows in sessions attached to any client, and windows with a `blocked` or `working` agent. Session-only rows and detected agents with age `-` are not candidates. `X` asks once before killing; only `y` or `Y` proceeds, and the picker reloads afterward.
 
